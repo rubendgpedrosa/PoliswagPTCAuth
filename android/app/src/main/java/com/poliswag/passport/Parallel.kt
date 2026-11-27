@@ -36,17 +36,19 @@ object Parallel {
     }
 
     /**
-     * What one login takes while it runs, until the phone has measured its own: a
-     * rough figure from one emulator run.
+     * What one login takes while it runs, until the phone has measured its own.
+     * From Android's own statistics for one login on a Redmi Note 4 (Android 11,
+     * WebView 98): 64 MB for the app's process and 63 MB for the page's, rounded up.
      */
-    const val DEFAULT_MB_PER_LOGIN = 300
+    const val DEFAULT_MB_PER_LOGIN = 150
 
     /**
      * Added to what a login's process measures of itself. The page runs in a second,
      * sandboxed process that belongs to the browser, and Android does not let an app
-     * read another process's memory. This part stays a guess.
+     * read another process's memory. 63 MB on the same Redmi; newer browsers may
+     * take more.
      */
-    const val PAGE_PROCESS_MB = 120
+    const val PAGE_PROCESS_MB = 70
 
     /**
      * Memory for one login at once: the largest of the phone's own recent

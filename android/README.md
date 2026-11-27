@@ -137,15 +137,16 @@ Good to know:
 - The app never runs more than the proxies can take (proxies times "per proxy"). The
   event log says so when the total you asked for is higher.
 - The app sets no limit of its own; the phone's memory does. Each login running at
-  the same time is a whole browser in a process of its own: count on roughly 300 MB
+  the same time is a whole browser in a process of its own: count on roughly 150 MB
   for each while it runs. Ask for more than the phone can hold and Android kills
   some of them. On a phone that is also running a game, start with 2. The extra ones
   are let go a minute after the last login ends.
 - **Memory: measured, then warned about.** At the end of every login the app
   measures what that login's process holds, and writes it in the event log next to
   the result ("SUCCESS in 19s, 140 MB"). It keeps the last 10 and plans with the
-  largest, plus 120 MB for the page's own process, which Android does not let the
-  app measure. Until the phone has run a login it uses 300 MB as a guess.
+  largest, plus 70 MB for the page's own process, which Android does not let the
+  app measure. Until the phone has run a login it uses 150 MB, which is what a login took on a
+  Redmi Note 4 (about 64 MB for the app and 63 MB for the page).
 - Under the settings one line shows the result: what one login takes on this phone,
   what your numbers add up to, how much is free right now and how many logins at
   once that leaves room for. When your numbers need more than is free, the line
