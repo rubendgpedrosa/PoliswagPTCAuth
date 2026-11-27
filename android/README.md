@@ -141,11 +141,16 @@ Good to know:
   for each while it runs. Ask for more than the phone can hold and Android kills
   some of them. On a phone that is also running a game, start with 2. The extra ones
   are let go a minute after the last login ends.
-- **Memory warning.** Under the settings the app shows what your numbers would take
-  (it counts 300 MB for each login at once) next to what the phone has free right
-  now. When that is more than is free, the line turns yellow and says how many would
-  fit, and the same warning goes in the event log when you tap **Start**. It is only
-  a warning and a rough estimate: the app still does what you set.
+- **Memory: measured, then warned about.** At the end of every login the app
+  measures what that login's process holds, and writes it in the event log next to
+  the result ("SUCCESS in 19s, 140 MB"). It keeps the last 10 and plans with the
+  largest, plus 120 MB for the page's own process, which Android does not let the
+  app measure. Until the phone has run a login it uses 300 MB as a guess.
+- Under the settings one line shows the result: what one login takes on this phone,
+  what your numbers add up to, how much is free right now and how many logins at
+  once that leaves room for. When your numbers need more than is free, the line
+  turns yellow, and the same warning goes in the event log when you tap **Start**.
+  It only warns: the app still does what you set.
 - 100 is the length of the list of processes the app ships with, which Android needs
   ahead of time. To build with more, change `MAX` in `Parallel.kt` and run
   `python3 android/tools/gen_slots.py`.

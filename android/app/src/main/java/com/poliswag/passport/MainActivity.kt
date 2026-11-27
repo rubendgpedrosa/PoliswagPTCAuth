@@ -321,11 +321,10 @@ class MainActivity : AppCompatActivity() {
             routeCount = proxyCount,
             sdkInt = Build.VERSION.SDK_INT
         )
-        val memory = Parallel.memory(slots, DeviceMemory.freeMb(this))
-        val note = memory.describe()
-        memoryText.text = note ?: ""
+        val memory = Parallel.memory(slots, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
+        memoryText.text = memory.describe()
         memoryText.setTextColor(if (memory.tooMuch) Ui.GOLD else Ui.TEXT_MUTED)
-        memoryText.visibility = if (note != null) View.VISIBLE else View.GONE
+        memoryText.visibility = View.VISIBLE
     }
 
     private fun numberField(label: String, hintText: String, into: LinearLayout): EditText {

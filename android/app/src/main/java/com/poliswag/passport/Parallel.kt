@@ -36,35 +36,51 @@ object Parallel {
     }
 
     /**
-     * A rough figure for one login while it runs: the app-side process plus the
-     * browser's page process. Measured once on an emulator (about 240 MB for the
-     * first alone); real phones and pages differ, so treat it as an estimate.
+     * What one login takes while it runs, until the phone has measured its own: a
+     * rough figure from one emulator run.
      */
-    const val MB_PER_LOGIN = 300
+    const val DEFAULT_MB_PER_LOGIN = 300
+
+    /**
+     * Added to what a login's process measures of itself. The page runs in a second,
+     * sandboxed process that belongs to the browser, and Android does not let an app
+     * read another process's memory. This part stays a guess.
+     */
+    const val PAGE_PROCESS_MB = 120
+
+    /**
+     * Memory for one login at once: the largest of the phone's own recent
+     * measurements plus the page's process, or the default before any login ran.
+     */
+    fun mbPerLogin(measuredProcessMb: List<Int>): Int =
+        measuredProcessMb.maxOrNull()?.plus(PAGE_PROCESS_MB) ?: DEFAULT_MB_PER_LOGIN
 
     /** What [slots] logins at once would take, against what the phone has free now. */
-    data class Memory(val slots: Int, val neededMb: Long, val freeMb: Long) {
+    data class Memory(val slots: Int, val mbPerLogin: Int, val measured: Boolean, val freeMb: Long) {
+        val neededMb: Long get() = slots.toLong() * mbPerLogin
+
         /** One login at a time is how the app always ran: nothing to warn about. */
         val tooMuch: Boolean get() = slots > 1 && neededMb > freeMb
 
         /** How many logins at once the free memory would hold, at least one. */
-        val fits: Int get() = (freeMb / MB_PER_LOGIN).coerceIn(1L, slots.toLong()).toInt()
+        val fits: Int get() = (freeMb / mbPerLogin).coerceAtLeast(1L).coerceAtMost(MAX.toLong()).toInt()
 
-        /** One line for the screen and the event log; null when there is nothing to say. */
-        fun describe(): String? {
-            if (slots <= 1) return null
-            val base = "About ${gb(neededMb)} of memory for $slots logins at once; ${gb(freeMb)} free now."
+        /** One line for the screen and the event log. */
+        fun describe(): String {
+            val each = if (measured) "$mbPerLogin MB each, measured on this phone" else "$mbPerLogin MB each, a guess until a login has run"
+            val room = "${gb(freeMb)} free now, room for about $fits at once"
+            if (slots <= 1) return "One login takes about $mbPerLogin MB (${if (measured) "measured on this phone" else "a guess until a login has run"}); $room."
+            val base = "About ${gb(neededMb)} of memory for $slots logins at once ($each); $room."
             if (!tooMuch) return base
-            return "$base That is more than the phone has: Android may stop some logins, or other apps. " +
-                "About $fits would fit."
+            return "$base That is more than the phone has: Android may stop some logins, or other apps."
         }
 
         private fun gb(mb: Long): String =
             if (mb < 1024) "$mb MB" else "${mb / 1024}.${(mb % 1024) * 10 / 1024} GB"
     }
 
-    fun memory(slots: Int, freeMb: Long): Memory =
-        Memory(slots, slots.toLong() * MB_PER_LOGIN, freeMb.coerceAtLeast(0))
+    fun memory(slots: Int, freeMb: Long, measuredProcessMb: List<Int> = emptyList()): Memory =
+        Memory(slots, mbPerLogin(measuredProcessMb), measuredProcessMb.isNotEmpty(), freeMb.coerceAtLeast(0))
 
     /**
      * What to do with the next waiting login.

@@ -124,20 +124,36 @@ class ParallelTest {
         assertEquals(2, Parallel.memory(slots = 4, freeMb = 600).fits)
         // One at a time is how the app always ran: never a warning, whatever is free.
         assertEquals(false, Parallel.memory(slots = 1, freeMb = 0).tooMuch)
-        assertEquals(null, Parallel.memory(slots = 1, freeMb = 0).describe())
-        // Even with nothing free, "would fit" never says zero.
+        // Even with nothing free, "room for" never says zero.
         assertEquals(1, Parallel.memory(slots = 8, freeMb = -50).fits)
+    }
+
+    @Test
+    fun memoryUsesThePhonesOwnMeasurementsOnceItHasSome() {
+        assertEquals(Parallel.DEFAULT_MB_PER_LOGIN, Parallel.mbPerLogin(emptyList()))
+        // The largest recent login, plus the page's process the app cannot see.
+        assertEquals(180 + Parallel.PAGE_PROCESS_MB, Parallel.mbPerLogin(listOf(150, 180, 160)))
+        val measured = Parallel.memory(slots = 3, freeMb = 800, measuredProcessMb = listOf(80))
+        assertEquals(600L, measured.neededMb)
+        assertEquals(false, measured.tooMuch)
+        assertEquals(4, measured.fits)
     }
 
     @Test
     fun memoryNoteGivesTheNumbers() {
         assertEquals(
-            "About 600 MB of memory for 2 logins at once; 1.9 GB free now.",
-            Parallel.memory(slots = 2, freeMb = 2000).describe()
+            "One login takes about 300 MB (a guess until a login has run); 640 MB free now, room for about 2 at once.",
+            Parallel.memory(slots = 1, freeMb = 640).describe()
         )
         assertEquals(
-            "About 29.2 GB of memory for 100 logins at once; 640 MB free now. That is more than the " +
-                "phone has: Android may stop some logins, or other apps. About 2 would fit.",
+            "About 400 MB of memory for 2 logins at once (200 MB each, measured on this phone); " +
+                "1.9 GB free now, room for about 10 at once.",
+            Parallel.memory(slots = 2, freeMb = 2000, measuredProcessMb = listOf(80)).describe()
+        )
+        assertEquals(
+            "About 29.2 GB of memory for 100 logins at once (300 MB each, a guess until a login has run); " +
+                "640 MB free now, room for about 2 at once. That is more than the phone has: Android may " +
+                "stop some logins, or other apps.",
             Parallel.memory(slots = 100, freeMb = 640).describe()
         )
     }

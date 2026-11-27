@@ -55,6 +55,21 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putInt(KEY_PARALLEL, value.coerceIn(1, Parallel.MAX)).apply()
         }
 
+    /**
+     * What the processes of the last few logins measured, in MB (see Parallel.mbPerLogin).
+     * Kept short so the figure follows the phone as it is now.
+     */
+    var loginMemorySamples: List<Int>
+        get() = (prefs.getString(KEY_MEMORY_SAMPLES, "") ?: "").split(",").mapNotNull { it.toIntOrNull() }
+        private set(value) {
+            prefs.edit().putString(KEY_MEMORY_SAMPLES, value.joinToString(",")).apply()
+        }
+
+    fun addLoginMemorySample(mb: Int) {
+        if (mb <= 0) return
+        loginMemorySamples = (loginMemorySamples + mb).takeLast(MEMORY_SAMPLES_KEPT)
+    }
+
     /** Where the turn-taking through the proxy list has got to. */
     var proxyIndex: Int
         get() = prefs.getInt(KEY_PROXY_INDEX, 0)
@@ -101,6 +116,8 @@ class WorkerPreferences(context: Context) {
         private const val KEY_PARALLEL = "parallel_logins"
         private const val KEY_PER_PROXY = "logins_per_proxy"
         private const val KEY_PROXY_WAIT = "proxy_wait_seconds"
+        private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
+        private const val MEMORY_SAMPLES_KEPT = 10
         private const val ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         private val random = SecureRandom()
 

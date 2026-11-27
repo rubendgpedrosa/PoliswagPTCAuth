@@ -279,7 +279,7 @@ class WorkerService : Service(), SlotListener {
             val routes = if (proxyCount == 0) "no proxy" else "$proxyCount proxies"
             WorkerState.log("tip: $count at once, not ${prefs.parallelLogins}: $routes with $perProxy each. Add proxies or raise \"per proxy\"")
         }
-        val memory = Parallel.memory(count, DeviceMemory.freeMb(this))
+        val memory = Parallel.memory(count, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
         if (memory.tooMuch) WorkerState.log("warning: ${memory.describe()}")
         if (prefs.proxyWaitSeconds > 0) {
             WorkerState.log("waiting ${prefs.proxyWaitSeconds}s between logins on the same proxy")
@@ -381,6 +381,7 @@ class WorkerService : Service(), SlotListener {
 
     override fun onSlotResult(slot: Int, result: JobResult) {
         val finished = active.remove(result.jobId) ?: return
+        prefs.addLoginMemorySample(result.memoryMb)
         finishRoute(finished.route, result.cookies)
         clearChallenge(finished)
 
@@ -396,7 +397,8 @@ class WorkerService : Service(), SlotListener {
             result.status != Protocol.STATUS_SUCCESS && !result.lastState.isNullOrBlank() -> " (last page: ${result.lastState})"
             else -> ""
         }
-        WorkerState.log("job ${Protocol.shortId(result.jobId)} ${finished.job.username} -> ${result.status} in ${formatElapsed(finished.startedAt)}$why")
+        val used = if (result.memoryMb > 0) ", ${result.memoryMb} MB" else ""
+        WorkerState.log("job ${Protocol.shortId(result.jobId)} ${finished.job.username} -> ${result.status} in ${formatElapsed(finished.startedAt)}$why$used")
         pumpQueue()
     }
 

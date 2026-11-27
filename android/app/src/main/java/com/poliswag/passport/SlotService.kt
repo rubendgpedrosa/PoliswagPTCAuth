@@ -119,6 +119,7 @@ object SlotMessages {
     private const val KEY_LOGIN_CODE = "login_code"
     private const val KEY_REASON = "reason"
     private const val KEY_LAST_STATE = "last_state"
+    private const val KEY_MEMORY_MB = "memory_mb"
 
     fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?, cookies: List<Pair<String, String>>) = Bundle().apply {
         putString(KEY_JOB_ID, job.id)
@@ -168,6 +169,7 @@ object SlotMessages {
         data.putString(KEY_LOGIN_CODE, result.loginCode)
         data.putString(KEY_REASON, result.reason)
         data.putString(KEY_LAST_STATE, result.lastState)
+        data.putInt(KEY_MEMORY_MB, result.memoryMb)
         putCookies(data, result.cookies)
     }
 
@@ -177,7 +179,8 @@ object SlotMessages {
         loginCode = data.getString(KEY_LOGIN_CODE),
         reason = data.getString(KEY_REASON),
         lastState = data.getString(KEY_LAST_STATE),
-        cookies = cookiesFrom(data)
+        cookies = cookiesFrom(data),
+        memoryMb = data.getInt(KEY_MEMORY_MB)
     )
 
     private fun putCookies(data: Bundle, cookies: List<Pair<String, String>>) {

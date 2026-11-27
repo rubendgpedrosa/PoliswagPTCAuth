@@ -36,7 +36,9 @@ data class JobResult(
     val loginCode: String?,
     val reason: String?,
     val lastState: String?,
-    val cookies: List<Pair<String, String>>
+    val cookies: List<Pair<String, String>>,
+    /** Memory of the process that ran the login, at its end, in MB. 0 when not measured. */
+    val memoryMb: Int = 0
 )
 
 class WebViewJobRunner(
@@ -407,9 +409,17 @@ class WebViewJobRunner(
             finished = true
             val finalState = lastState
             val cookies = botCheckCookiesAfter(status)
+            val memoryMb = processMemoryMb() // while the page is still loaded
             cleanupWebView()
-            onResult(JobResult(job.id, status, loginCode, reason, finalState, cookies))
+            onResult(JobResult(job.id, status, loginCode, reason, finalState, cookies, memoryMb))
         }
+    }
+
+    /** What this process holds right now (its share of memory, PSS), in MB. */
+    private fun processMemoryMb(): Int = try {
+        (android.os.Debug.getPss() / 1024L).toInt()
+    } catch (_: Exception) {
+        0
     }
 
     /**
