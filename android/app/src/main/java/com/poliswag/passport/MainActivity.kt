@@ -227,7 +227,7 @@ class MainActivity : AppCompatActivity() {
         memoryText = TextView(this).apply {
             textSize = 13f
             visibility = View.GONE
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(8), 0, dp(10))
         }
         helperCard.addView(memoryText)
         val refreshMemory = object : android.text.TextWatcher {
