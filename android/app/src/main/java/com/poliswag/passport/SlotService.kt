@@ -17,6 +17,15 @@ import android.os.Messenger
 open class SlotService : Service() {
     private val incoming = Messenger(Handler(Looper.getMainLooper()) { msg -> handle(msg); true })
     private var runner: WebViewJobRunner? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Ends this process, and with it the browser it holds. A short delay first: a
+     * login that arrives in that time cancels the exit instead of losing the race.
+     */
+    private val exitRunnable = Runnable {
+        if (runner == null) android.os.Process.killProcess(android.os.Process.myPid())
+    }
 
     override fun onBind(intent: Intent?): IBinder = incoming.binder
 
@@ -31,6 +40,11 @@ open class SlotService : Service() {
     }
 
     private fun handle(msg: Message) {
+        if (msg.what == SlotMessages.EXIT) {
+            mainHandler.removeCallbacks(exitRunnable)
+            mainHandler.postDelayed(exitRunnable, EXIT_DELAY_MS)
+            return
+        }
         val data = msg.data ?: return
         when (msg.what) {
             SlotMessages.START -> start(data, msg.replyTo ?: return)
@@ -41,6 +55,7 @@ open class SlotService : Service() {
     }
 
     private fun start(data: Bundle, replyTo: Messenger) {
+        mainHandler.removeCallbacks(exitRunnable)
         stopRunner()
         val job = SlotMessages.jobFrom(data)
         fun reply(what: Int, fill: Bundle.() -> Unit) {
@@ -83,6 +98,8 @@ open class SlotService : Service() {
     }
 }
 
+private const val EXIT_DELAY_MS = 500L
+
 object SlotServices {
     /** The service that runs in the process of slot [slot] (see SlotProcesses.kt). */
     @Suppress("UNCHECKED_CAST")
@@ -96,6 +113,7 @@ object SlotServices {
 object SlotMessages {
     const val START = 1
     const val CANCEL = 2
+    const val EXIT = 3
     const val STATE = 10
     const val CHALLENGE = 11
     const val LOG = 12

@@ -4,11 +4,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.SystemClock
 
 /** What a slot reports back while it runs a login. Always called on the main thread. */
 interface SlotListener {
@@ -71,8 +73,8 @@ class LocalSlot(
 
 /**
  * Slots 1 and up: the login runs in a separate process of this app, so it has its
- * own proxy and cookies. The process is started when the slot gets its first login
- * and is let go by [release].
+ * own proxy and cookies. The process is started when the slot gets a login and is
+ * ended by [release], which gives its memory back at once.
  */
 class RemoteSlot(
     private val context: Context,
@@ -85,6 +87,12 @@ class RemoteSlot(
     private var bound = false
     private var jobId: String? = null
     private var waitingStart: Message? = null
+
+    /** The running login's start order, kept so it can be sent again (see [processDied]). */
+    private var startData: Bundle? = null
+    private var startSentAt = 0L
+    private var heardBack = false
+    private var resent = false
 
     private val connectTimeout = Runnable { fail("login process did not start") }
 
@@ -99,19 +107,19 @@ class RemoteSlot(
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-            // The process died (out of memory, crash). Android starts it again for the
-            // next login; the one that was running is lost.
+            // The process died. Android starts it again while the slot stays bound.
             service = null
-            fail("login process stopped")
+            processDied()
         }
     }
 
     override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?, cookies: List<Pair<String, String>>) {
         jobId = job.id
-        val message = Message.obtain(null, SlotMessages.START).apply {
-            data = SlotMessages.startBundle(job, proxy, cookies)
-            replyTo = replies
-        }
+        val data = SlotMessages.startBundle(job, proxy, cookies)
+        startData = data
+        heardBack = false
+        resent = false
+        val message = startMessage(data)
         val messenger = service
         if (messenger != null) {
             send(messenger, message)
@@ -141,6 +149,7 @@ class RemoteSlot(
     override fun cancel(jobId: String) {
         if (this.jobId != jobId) return
         this.jobId = null
+        startData = null
         mainHandler.removeCallbacks(connectTimeout)
         if (waitingStart != null) {
             waitingStart = null
@@ -152,10 +161,17 @@ class RemoteSlot(
         })
     }
 
+    /**
+     * Ends the slot's process, so an idle slot holds no memory. Android would only
+     * take a leftover process back when it runs short, and until then it sits in
+     * memory (or swap) next to whatever else the phone is doing.
+     */
     override fun release() {
         mainHandler.removeCallbacks(connectTimeout)
         jobId = null
         waitingStart = null
+        startData = null
+        service?.let { send(it, Message.obtain(null, SlotMessages.EXIT)) }
         service = null
         if (!bound) return
         bound = false
@@ -165,25 +181,53 @@ class RemoteSlot(
         }
     }
 
+    private fun startMessage(data: Bundle) = Message.obtain(null, SlotMessages.START).apply {
+        this.data = data
+        replyTo = replies
+    }
+
     private fun send(messenger: Messenger, message: Message) {
+        if (message.what == SlotMessages.START) startSentAt = SystemClock.elapsedRealtime()
         try {
             messenger.send(message)
         } catch (_: Exception) {
             service = null
-            mainHandler.post { fail("login process stopped") }
+            mainHandler.post { processDied() }
         }
+    }
+
+    /**
+     * The slot's process went away under a login. If that login had only just been
+     * handed over and nothing came back yet, the process was on its way out when
+     * the order arrived (an idle slot being ended, or killed for memory): send it
+     * once more to the process Android starts in its place. Otherwise the login
+     * may already have reached PTC, so it ends as an error and is never repeated.
+     */
+    private fun processDied() {
+        val data = startData
+        val justSent = SystemClock.elapsedRealtime() - startSentAt < RESEND_WINDOW_MS
+        if (jobId == null || data == null || !bound || heardBack || resent || !justSent) {
+            fail("login process stopped")
+            return
+        }
+        resent = true
+        waitingStart = startMessage(data)
+        mainHandler.removeCallbacks(connectTimeout)
+        mainHandler.postDelayed(connectTimeout, CONNECT_TIMEOUT_MS)
     }
 
     private fun handleReply(msg: Message) {
         val data = msg.data ?: return
         val id = data.getString(SlotMessages.KEY_JOB_ID) ?: return
         if (id != jobId) return // an answer for a login this slot no longer runs
+        heardBack = true
         when (msg.what) {
             SlotMessages.STATE -> listener.onSlotState(index, id, data.getString(SlotMessages.KEY_STATE) ?: "")
             SlotMessages.CHALLENGE -> listener.onSlotChallenge(index, id)
             SlotMessages.LOG -> listener.onSlotLog(index, data.getString(SlotMessages.KEY_TEXT) ?: "")
             SlotMessages.RESULT -> {
                 jobId = null
+                startData = null
                 listener.onSlotResult(index, SlotMessages.resultFrom(data))
             }
         }
@@ -195,10 +239,12 @@ class RemoteSlot(
         val id = jobId ?: return
         jobId = null
         waitingStart = null
+        startData = null
         listener.onSlotResult(index, JobResult(id, Protocol.STATUS_ERROR, null, reason, null, emptyList()))
     }
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 20_000L
+        private const val RESEND_WINDOW_MS = 3_000L
     }
 }

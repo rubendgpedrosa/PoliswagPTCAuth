@@ -140,7 +140,8 @@ Good to know:
   the same time is a whole browser in a process of its own: count on roughly 150 MB
   for each while it runs. Ask for more than the phone can hold and Android kills
   some of them. On a phone that is also running a game, start with 2. The extra ones
-  are let go a minute after the last login ends.
+  are ended a minute after the last login finishes, which gives their memory back at
+  once; the next login starts them again in about a second.
 - **Memory: measured, then warned about.** At the end of every login the app
   measures what that login's process holds, and writes it in the event log next to
   the result ("SUCCESS in 19s, 140 MB"). It keeps the last 10 and plans with the
