@@ -119,26 +119,31 @@ the old behaviour until you change them:
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
-| Logins at once, in total | 1 to 16 | 1 | The most logins the phone runs at the same time. |
-| Logins at once per proxy or IP | 1 to 16 | 1 | How many of those may go through the same proxy. Without proxies, through the phone's own IP. |
-| Wait between logins on the same proxy or IP | 0 to 600 s | 0 | The shortest time between the start of one login and the start of the next through the same proxy. |
+| Logins at once, in total | 1 to 100 | 1 | The most logins the phone runs at the same time. |
+| Logins at once per proxy or IP | 1 to 100 | 1 | How many of those may go through the same proxy. Without proxies, through the phone's own IP. |
+| Wait between logins on the same proxy or IP | 0 to 86400 s | 0 | The shortest time between the start of one login and the start of the next through the same proxy. |
 
 Examples:
 
-- 3 proxies, 1 per proxy, total 16: runs 3 at once, one on each proxy.
+- 3 proxies, 1 per proxy, total 100: runs 3 at once, one on each proxy.
 - 3 proxies, 2 per proxy, total 4: runs 4 at once, never more than 2 on one proxy.
 - No proxies, 2 per IP, total 2: runs 2 at once from the phone's own connection.
-- 100 proxies, 1 per proxy, total 16: runs 16 at once and takes the proxies in turn.
+- 100 proxies, 1 per proxy, total 100: runs 100 at once, if the phone has the memory.
+- 100 proxies, 1 per proxy, total 8: runs 8 at once and takes the proxies in turn.
 - 1 proxy, wait 30: one login every 30 seconds at most.
 
 Good to know:
 
 - The app never runs more than the proxies can take (proxies times "per proxy"). The
   event log says so when the total you asked for is higher.
-- Each login running at the same time is a whole browser in a process of its own.
-  Count on roughly 250 MB of memory for each while it runs, so memory is the real
-  limit. On a phone that is also running a game, start with 2. The extra ones are
-  let go a minute after the last login ends.
+- The app sets no limit of its own; the phone's memory does. Each login running at
+  the same time is a whole browser in a process of its own: count on roughly 250 MB
+  for each while it runs. Ask for more than the phone can hold and Android kills
+  some of them. On a phone that is also running a game, start with 2. The extra ones
+  are let go a minute after the last login ends.
+- 100 is the length of the list of processes the app ships with, which Android needs
+  ahead of time. To build with more, change `MAX` in `Parallel.kt` and run
+  `python3 android/tools/gen_slots.py`.
 - If Android kills one of them for memory, that login fails with "login process
   stopped" and the others carry on.
 - Logins that wait (for a free proxy, or for the wait time) still count against the

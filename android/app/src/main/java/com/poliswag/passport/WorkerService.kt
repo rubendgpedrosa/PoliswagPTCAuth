@@ -331,7 +331,7 @@ class WorkerService : Service(), SlotListener {
             if (choice.index < 0) {
                 if (choice.retryInMs > 0) {
                     // Stay awake for the wait: a sleeping phone would not come back in time.
-                    acquireWakeLock()
+                    acquireWakeLock(choice.retryInMs + WAKELOCK_TIMEOUT_MS)
                     mainHandler.postDelayed(pumpRunnable, choice.retryInMs)
                 }
                 break
@@ -496,10 +496,10 @@ class WorkerService : Service(), SlotListener {
         }
     }
 
-    private fun acquireWakeLock() {
+    private fun acquireWakeLock(timeoutMs: Long = WAKELOCK_TIMEOUT_MS) {
         try {
             // Not reference counted: each new login just pushes the timeout out.
-            wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
+            wakeLock?.acquire(timeoutMs)
         } catch (_: Exception) {
         }
     }

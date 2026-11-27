@@ -30,7 +30,7 @@ class ParallelTest {
 
     @Test
     fun slotsAreCappedAndAtLeastOne() {
-        assertEquals(Parallel.MAX, Parallel.slots(requested = 99, perRoute = 99, routeCount = 99, sdkInt = 34))
+        assertEquals(Parallel.MAX, Parallel.slots(requested = 9999, perRoute = 9999, routeCount = 9999, sdkInt = 34))
         assertEquals(1, Parallel.slots(requested = 0, perRoute = 0, routeCount = 5, sdkInt = 34))
         assertEquals(1, Parallel.slots(requested = -3, perRoute = -1, routeCount = 5, sdkInt = 34))
     }
@@ -48,6 +48,17 @@ class ParallelTest {
         assertEquals(Parallel.MAX - 1, services.toSet().size)
         assertEquals(Parallel.MAX - 1, screens.toSet().size)
         assertEquals(ChallengeActivity::class.java, ChallengeScreens.forSlot(0))
+    }
+
+    /** Unit tests run from the app module folder. Out of step: run android/tools/gen_slots.py. */
+    @Test
+    fun manifestNamesEverySlotProcessAndNoMore() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        for (slot in 1 until Parallel.MAX) {
+            assertEquals(1, Regex("""name="\.SlotService$slot" [^>]*process=":slot$slot"""").findAll(manifest).count())
+            assertEquals(1, Regex("""name="\.ChallengeActivity$slot" [^>]*process=":slot$slot"""").findAll(manifest).count())
+        }
+        assertEquals(2 * (Parallel.MAX - 1), Regex("""android:process=":slot\d+"""").findAll(manifest).count())
     }
 
     @Test

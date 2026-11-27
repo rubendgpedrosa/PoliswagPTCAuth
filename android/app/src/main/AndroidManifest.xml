@@ -58,9 +58,10 @@
         <!--
             Extra logins at the same time. Each runs in a process of its own, because a
             WebView proxy and cookie store belong to a whole process. A slot's captcha
-            screen lives in the same process as its login page. Keep the count in step
-            with Parallel.MAX.
+            screen lives in the same process as its login page. The list is
+            written by tools/gen_slots.py from Parallel.MAX.
         -->
+        <!-- slots:begin (written by tools/gen_slots.py) -->
         <service android:name=".SlotService1" android:exported="false" android:process=":slot1" />
         <activity android:name=".ChallengeActivity1" android:exported="false" android:process=":slot1"
             android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
@@ -106,5 +107,258 @@
         <service android:name=".SlotService15" android:exported="false" android:process=":slot15" />
         <activity android:name=".ChallengeActivity15" android:exported="false" android:process=":slot15"
             android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService16" android:exported="false" android:process=":slot16" />
+        <activity android:name=".ChallengeActivity16" android:exported="false" android:process=":slot16"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService17" android:exported="false" android:process=":slot17" />
+        <activity android:name=".ChallengeActivity17" android:exported="false" android:process=":slot17"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService18" android:exported="false" android:process=":slot18" />
+        <activity android:name=".ChallengeActivity18" android:exported="false" android:process=":slot18"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService19" android:exported="false" android:process=":slot19" />
+        <activity android:name=".ChallengeActivity19" android:exported="false" android:process=":slot19"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService20" android:exported="false" android:process=":slot20" />
+        <activity android:name=".ChallengeActivity20" android:exported="false" android:process=":slot20"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService21" android:exported="false" android:process=":slot21" />
+        <activity android:name=".ChallengeActivity21" android:exported="false" android:process=":slot21"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService22" android:exported="false" android:process=":slot22" />
+        <activity android:name=".ChallengeActivity22" android:exported="false" android:process=":slot22"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService23" android:exported="false" android:process=":slot23" />
+        <activity android:name=".ChallengeActivity23" android:exported="false" android:process=":slot23"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService24" android:exported="false" android:process=":slot24" />
+        <activity android:name=".ChallengeActivity24" android:exported="false" android:process=":slot24"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService25" android:exported="false" android:process=":slot25" />
+        <activity android:name=".ChallengeActivity25" android:exported="false" android:process=":slot25"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService26" android:exported="false" android:process=":slot26" />
+        <activity android:name=".ChallengeActivity26" android:exported="false" android:process=":slot26"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService27" android:exported="false" android:process=":slot27" />
+        <activity android:name=".ChallengeActivity27" android:exported="false" android:process=":slot27"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService28" android:exported="false" android:process=":slot28" />
+        <activity android:name=".ChallengeActivity28" android:exported="false" android:process=":slot28"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService29" android:exported="false" android:process=":slot29" />
+        <activity android:name=".ChallengeActivity29" android:exported="false" android:process=":slot29"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService30" android:exported="false" android:process=":slot30" />
+        <activity android:name=".ChallengeActivity30" android:exported="false" android:process=":slot30"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService31" android:exported="false" android:process=":slot31" />
+        <activity android:name=".ChallengeActivity31" android:exported="false" android:process=":slot31"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService32" android:exported="false" android:process=":slot32" />
+        <activity android:name=".ChallengeActivity32" android:exported="false" android:process=":slot32"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService33" android:exported="false" android:process=":slot33" />
+        <activity android:name=".ChallengeActivity33" android:exported="false" android:process=":slot33"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService34" android:exported="false" android:process=":slot34" />
+        <activity android:name=".ChallengeActivity34" android:exported="false" android:process=":slot34"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService35" android:exported="false" android:process=":slot35" />
+        <activity android:name=".ChallengeActivity35" android:exported="false" android:process=":slot35"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService36" android:exported="false" android:process=":slot36" />
+        <activity android:name=".ChallengeActivity36" android:exported="false" android:process=":slot36"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService37" android:exported="false" android:process=":slot37" />
+        <activity android:name=".ChallengeActivity37" android:exported="false" android:process=":slot37"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService38" android:exported="false" android:process=":slot38" />
+        <activity android:name=".ChallengeActivity38" android:exported="false" android:process=":slot38"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService39" android:exported="false" android:process=":slot39" />
+        <activity android:name=".ChallengeActivity39" android:exported="false" android:process=":slot39"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService40" android:exported="false" android:process=":slot40" />
+        <activity android:name=".ChallengeActivity40" android:exported="false" android:process=":slot40"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService41" android:exported="false" android:process=":slot41" />
+        <activity android:name=".ChallengeActivity41" android:exported="false" android:process=":slot41"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService42" android:exported="false" android:process=":slot42" />
+        <activity android:name=".ChallengeActivity42" android:exported="false" android:process=":slot42"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService43" android:exported="false" android:process=":slot43" />
+        <activity android:name=".ChallengeActivity43" android:exported="false" android:process=":slot43"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService44" android:exported="false" android:process=":slot44" />
+        <activity android:name=".ChallengeActivity44" android:exported="false" android:process=":slot44"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService45" android:exported="false" android:process=":slot45" />
+        <activity android:name=".ChallengeActivity45" android:exported="false" android:process=":slot45"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService46" android:exported="false" android:process=":slot46" />
+        <activity android:name=".ChallengeActivity46" android:exported="false" android:process=":slot46"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService47" android:exported="false" android:process=":slot47" />
+        <activity android:name=".ChallengeActivity47" android:exported="false" android:process=":slot47"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService48" android:exported="false" android:process=":slot48" />
+        <activity android:name=".ChallengeActivity48" android:exported="false" android:process=":slot48"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService49" android:exported="false" android:process=":slot49" />
+        <activity android:name=".ChallengeActivity49" android:exported="false" android:process=":slot49"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService50" android:exported="false" android:process=":slot50" />
+        <activity android:name=".ChallengeActivity50" android:exported="false" android:process=":slot50"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService51" android:exported="false" android:process=":slot51" />
+        <activity android:name=".ChallengeActivity51" android:exported="false" android:process=":slot51"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService52" android:exported="false" android:process=":slot52" />
+        <activity android:name=".ChallengeActivity52" android:exported="false" android:process=":slot52"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService53" android:exported="false" android:process=":slot53" />
+        <activity android:name=".ChallengeActivity53" android:exported="false" android:process=":slot53"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService54" android:exported="false" android:process=":slot54" />
+        <activity android:name=".ChallengeActivity54" android:exported="false" android:process=":slot54"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService55" android:exported="false" android:process=":slot55" />
+        <activity android:name=".ChallengeActivity55" android:exported="false" android:process=":slot55"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService56" android:exported="false" android:process=":slot56" />
+        <activity android:name=".ChallengeActivity56" android:exported="false" android:process=":slot56"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService57" android:exported="false" android:process=":slot57" />
+        <activity android:name=".ChallengeActivity57" android:exported="false" android:process=":slot57"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService58" android:exported="false" android:process=":slot58" />
+        <activity android:name=".ChallengeActivity58" android:exported="false" android:process=":slot58"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService59" android:exported="false" android:process=":slot59" />
+        <activity android:name=".ChallengeActivity59" android:exported="false" android:process=":slot59"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService60" android:exported="false" android:process=":slot60" />
+        <activity android:name=".ChallengeActivity60" android:exported="false" android:process=":slot60"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService61" android:exported="false" android:process=":slot61" />
+        <activity android:name=".ChallengeActivity61" android:exported="false" android:process=":slot61"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService62" android:exported="false" android:process=":slot62" />
+        <activity android:name=".ChallengeActivity62" android:exported="false" android:process=":slot62"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService63" android:exported="false" android:process=":slot63" />
+        <activity android:name=".ChallengeActivity63" android:exported="false" android:process=":slot63"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService64" android:exported="false" android:process=":slot64" />
+        <activity android:name=".ChallengeActivity64" android:exported="false" android:process=":slot64"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService65" android:exported="false" android:process=":slot65" />
+        <activity android:name=".ChallengeActivity65" android:exported="false" android:process=":slot65"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService66" android:exported="false" android:process=":slot66" />
+        <activity android:name=".ChallengeActivity66" android:exported="false" android:process=":slot66"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService67" android:exported="false" android:process=":slot67" />
+        <activity android:name=".ChallengeActivity67" android:exported="false" android:process=":slot67"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService68" android:exported="false" android:process=":slot68" />
+        <activity android:name=".ChallengeActivity68" android:exported="false" android:process=":slot68"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService69" android:exported="false" android:process=":slot69" />
+        <activity android:name=".ChallengeActivity69" android:exported="false" android:process=":slot69"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService70" android:exported="false" android:process=":slot70" />
+        <activity android:name=".ChallengeActivity70" android:exported="false" android:process=":slot70"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService71" android:exported="false" android:process=":slot71" />
+        <activity android:name=".ChallengeActivity71" android:exported="false" android:process=":slot71"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService72" android:exported="false" android:process=":slot72" />
+        <activity android:name=".ChallengeActivity72" android:exported="false" android:process=":slot72"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService73" android:exported="false" android:process=":slot73" />
+        <activity android:name=".ChallengeActivity73" android:exported="false" android:process=":slot73"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService74" android:exported="false" android:process=":slot74" />
+        <activity android:name=".ChallengeActivity74" android:exported="false" android:process=":slot74"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService75" android:exported="false" android:process=":slot75" />
+        <activity android:name=".ChallengeActivity75" android:exported="false" android:process=":slot75"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService76" android:exported="false" android:process=":slot76" />
+        <activity android:name=".ChallengeActivity76" android:exported="false" android:process=":slot76"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService77" android:exported="false" android:process=":slot77" />
+        <activity android:name=".ChallengeActivity77" android:exported="false" android:process=":slot77"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService78" android:exported="false" android:process=":slot78" />
+        <activity android:name=".ChallengeActivity78" android:exported="false" android:process=":slot78"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService79" android:exported="false" android:process=":slot79" />
+        <activity android:name=".ChallengeActivity79" android:exported="false" android:process=":slot79"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService80" android:exported="false" android:process=":slot80" />
+        <activity android:name=".ChallengeActivity80" android:exported="false" android:process=":slot80"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService81" android:exported="false" android:process=":slot81" />
+        <activity android:name=".ChallengeActivity81" android:exported="false" android:process=":slot81"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService82" android:exported="false" android:process=":slot82" />
+        <activity android:name=".ChallengeActivity82" android:exported="false" android:process=":slot82"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService83" android:exported="false" android:process=":slot83" />
+        <activity android:name=".ChallengeActivity83" android:exported="false" android:process=":slot83"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService84" android:exported="false" android:process=":slot84" />
+        <activity android:name=".ChallengeActivity84" android:exported="false" android:process=":slot84"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService85" android:exported="false" android:process=":slot85" />
+        <activity android:name=".ChallengeActivity85" android:exported="false" android:process=":slot85"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService86" android:exported="false" android:process=":slot86" />
+        <activity android:name=".ChallengeActivity86" android:exported="false" android:process=":slot86"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService87" android:exported="false" android:process=":slot87" />
+        <activity android:name=".ChallengeActivity87" android:exported="false" android:process=":slot87"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService88" android:exported="false" android:process=":slot88" />
+        <activity android:name=".ChallengeActivity88" android:exported="false" android:process=":slot88"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService89" android:exported="false" android:process=":slot89" />
+        <activity android:name=".ChallengeActivity89" android:exported="false" android:process=":slot89"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService90" android:exported="false" android:process=":slot90" />
+        <activity android:name=".ChallengeActivity90" android:exported="false" android:process=":slot90"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService91" android:exported="false" android:process=":slot91" />
+        <activity android:name=".ChallengeActivity91" android:exported="false" android:process=":slot91"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService92" android:exported="false" android:process=":slot92" />
+        <activity android:name=".ChallengeActivity92" android:exported="false" android:process=":slot92"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService93" android:exported="false" android:process=":slot93" />
+        <activity android:name=".ChallengeActivity93" android:exported="false" android:process=":slot93"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService94" android:exported="false" android:process=":slot94" />
+        <activity android:name=".ChallengeActivity94" android:exported="false" android:process=":slot94"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService95" android:exported="false" android:process=":slot95" />
+        <activity android:name=".ChallengeActivity95" android:exported="false" android:process=":slot95"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService96" android:exported="false" android:process=":slot96" />
+        <activity android:name=".ChallengeActivity96" android:exported="false" android:process=":slot96"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService97" android:exported="false" android:process=":slot97" />
+        <activity android:name=".ChallengeActivity97" android:exported="false" android:process=":slot97"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService98" android:exported="false" android:process=":slot98" />
+        <activity android:name=".ChallengeActivity98" android:exported="false" android:process=":slot98"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".SlotService99" android:exported="false" android:process=":slot99" />
+        <activity android:name=".ChallengeActivity99" android:exported="false" android:process=":slot99"
+            android:launchMode="singleTop" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- slots:end -->
     </application>
 </manifest>

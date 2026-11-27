@@ -201,11 +201,9 @@ class MainActivity : AppCompatActivity() {
         proxiesInput.textSize = 13f
         helperCard.addView(proxiesInput)
 
-        parallelInput = numberField("Logins at once, in total (1 to ${Parallel.MAX})", "1", helperCard)
-        perProxyInput = numberField("Logins at once per proxy or IP (1 to ${Parallel.MAX})", "1", helperCard)
-        proxyWaitInput = numberField(
-            "Wait between logins on the same proxy or IP (seconds, 0 to ${Parallel.MAX_WAIT_SECONDS})", "0", helperCard
-        )
+        parallelInput = numberField("Logins at once, in total", "1", helperCard)
+        perProxyInput = numberField("Logins at once per proxy or IP", "1", helperCard)
+        proxyWaitInput = numberField("Wait between logins on the same proxy or IP (seconds)", "0", helperCard)
 
         helperCard.addView(Ui.label(this, "Worker ID"))
         workerIdText = TextView(this).apply {

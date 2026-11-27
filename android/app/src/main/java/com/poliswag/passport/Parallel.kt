@@ -10,14 +10,16 @@ package com.poliswag.passport
  */
 object Parallel {
     /**
-     * Slot 0 is the app's own process; slots 1..MAX-1 are the extra processes. Android
-     * needs each one declared ahead of time: in the manifest, as a SlotService and a
-     * ChallengeActivity. Each running login is a whole browser, so memory is the real limit.
+     * The app sets no limit of its own on logins at once: each is a whole browser, so
+     * the phone's memory decides. But Android only starts a process that is named in
+     * the manifest ahead of time, so there has to be a list, and this is its length.
+     * Slot 0 is the app's own process; slots 1..MAX-1 are the extra ones. To change
+     * it, edit the number and run android/tools/gen_slots.py.
      */
-    const val MAX = 16
+    const val MAX = 100
 
-    /** The longest wait between two logins on one route that can be set. */
-    const val MAX_WAIT_SECONDS = 600
+    /** The longest wait between two logins on one route that can be set: a day. */
+    const val MAX_WAIT_SECONDS = 86_400
 
     /** Separate WebView data per process needs Android 9. */
     private const val MIN_SDK = 28
