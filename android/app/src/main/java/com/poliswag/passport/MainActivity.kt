@@ -30,6 +30,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var urlInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var proxiesInput: EditText
+    private lateinit var parallelInput: EditText
     private lateinit var overlayButton: Button
     private lateinit var workerIdText: TextView
     private lateinit var statusText: TextView
@@ -47,9 +48,7 @@ class MainActivity : AppCompatActivity() {
         renderState(snap)
     }
 
-    private val challengeListener: (ChallengeSession?) -> Unit = { session ->
-        openChallengeButton.visibility = if (session != null) View.VISIBLE else View.GONE
-    }
+    private var challengeSlots: List<Int> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         urlInput.setText(prefs.helperUrl)
         tokenInput.setText(prefs.workerToken)
         proxiesInput.setText(prefs.proxies)
+        parallelInput.setText(prefs.parallelLogins.toString())
         workerIdText.text = prefs.workerId
 
         requestNotificationsPermissionIfNeeded()
@@ -70,14 +70,12 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         WorkerState.addStateListener(stateListener)
-        WorkerState.addChallengeListener(challengeListener)
         updateBatteryButton()
         updateOverlayButton()
     }
 
     override fun onStop() {
         WorkerState.removeStateListener(stateListener)
-        WorkerState.removeChallengeListener(challengeListener)
         saveInputs()
         super.onStop()
     }
@@ -154,7 +152,9 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(8) }
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, ChallengeActivity::class.java))
+                // With several captchas waiting, this opens them one after another.
+                val slot = challengeSlots.firstOrNull() ?: return@setOnClickListener
+                startActivity(Intent(this@MainActivity, ChallengeScreens.forSlot(slot)))
             }
         }
         Ui.styleButton(openChallengeButton, Ui.ButtonKind.SECONDARY)
@@ -196,6 +196,15 @@ class MainActivity : AppCompatActivity() {
         Ui.styleField(proxiesInput)
         proxiesInput.textSize = 13f
         helperCard.addView(proxiesInput)
+
+        helperCard.addView(Ui.label(this, "Logins at once (1 to ${Parallel.MAX}, each needs its own proxy)"))
+        parallelInput = EditText(this).apply {
+            hint = "1"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+        }
+        Ui.styleField(parallelInput)
+        helperCard.addView(parallelInput)
 
         helperCard.addView(Ui.label(this, "Worker ID"))
         workerIdText = TextView(this).apply {
@@ -276,6 +285,8 @@ class MainActivity : AppCompatActivity() {
         prefs.helperUrl = urlInput.text.toString()
         prefs.workerToken = tokenInput.text.toString()
         prefs.proxies = proxiesInput.text.toString()
+        prefs.parallelLogins = parallelInput.text.toString().trim().toIntOrNull() ?: 1
+        parallelInput.setText(prefs.parallelLogins.toString())
     }
 
     private fun toggleWorker() {
@@ -313,6 +324,9 @@ class MainActivity : AppCompatActivity() {
         urlInput.isEnabled = !isRunning
         tokenInput.isEnabled = !isRunning
         proxiesInput.isEnabled = !isRunning
+        parallelInput.isEnabled = !isRunning
+        challengeSlots = snap.challengeSlots
+        openChallengeButton.visibility = if (challengeSlots.isNotEmpty()) View.VISIBLE else View.GONE
 
         statusText.text = snap.status.label
         Ui.setDotColor(

@@ -55,7 +55,8 @@ out through the phone's own connection.
   after a reboot or an app update, until you tap **Stop**. Some phones (Xiaomi,
   Samsung, OnePlus, Huawei) have their own "autostart" or battery setting that you
   must also allow.
-- **One login at a time.** If several arrive together, they wait in line.
+- **One login at a time, unless you ask for more.** If several arrive together, they
+  wait in line. See [Several logins at once](#several-logins-at-once).
 - **Why the "background page window"?** With that permission, the login page lives
   in a 1-pixel window in a corner of the screen. You will not notice it, and touches
   still go to the app you are using. It makes the login page behave like a page in a
@@ -110,6 +111,23 @@ socks5://host:port
 - Only the PTC login goes through the proxy. The connection to the helper, and
   every other app on the device, are not affected.
 - Proxies and the worker token are saved on the device without encryption.
+
+## Several logins at once
+
+With two or more proxies the app can run logins side by side. Set **Logins at once**
+to a number from 1 to 4. The default is 1.
+
+- Each login running at the same time needs a proxy of its own, so the app never runs
+  more than there are proxies on the list. With 3 proxies and the setting on 4, it
+  runs 3. Without proxies it always runs one.
+- Each extra login is a second copy of the browser, in a process of its own. Count on
+  roughly 150 to 250 MB of memory for each while it runs. On a phone that is also
+  running a game, start with 2. The extra copies are let go a minute after the last
+  login ends.
+- If Android kills one of them for memory, that login fails with "login process
+  stopped" and the others carry on.
+- When several logins need a captcha, each gets its own notification.
+- Needs Android 9 or newer. Older phones run one login at a time.
 
 ## Building it yourself
 

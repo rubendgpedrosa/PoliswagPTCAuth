@@ -8,7 +8,12 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
-class ChallengeActivity : AppCompatActivity() {
+/**
+ * Shows the login page of a job that needs a captcha solved by hand. The page lives
+ * in the process that runs the login, so each slot has its own copy of this screen
+ * in its own process (see Parallel).
+ */
+open class ChallengeActivity : AppCompatActivity() {
     private lateinit var headerText: TextView
     private lateinit var webViewContainer: FrameLayout
     private var attachedSession: ChallengeSession? = null
@@ -91,5 +96,19 @@ class ChallengeActivity : AppCompatActivity() {
             webViewContainer.removeView(wv)
         }
         session.onDetachContext()
+    }
+}
+
+class ChallengeActivity1 : ChallengeActivity()
+class ChallengeActivity2 : ChallengeActivity()
+class ChallengeActivity3 : ChallengeActivity()
+
+object ChallengeScreens {
+    /** The captcha screen that runs in the same process as slot [slot]. */
+    fun forSlot(slot: Int): Class<out ChallengeActivity> = when (slot) {
+        1 -> ChallengeActivity1::class.java
+        2 -> ChallengeActivity2::class.java
+        3 -> ChallengeActivity3::class.java
+        else -> ChallengeActivity::class.java
     }
 }

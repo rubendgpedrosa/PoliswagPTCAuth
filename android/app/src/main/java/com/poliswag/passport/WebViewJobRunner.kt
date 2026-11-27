@@ -29,14 +29,25 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
+/** How one login ended. [cookies] are the bot-check cookies to keep for its route. */
+data class JobResult(
+    val jobId: String,
+    val status: String,
+    val loginCode: String?,
+    val reason: String?,
+    val lastState: String?,
+    val cookies: List<Pair<String, String>>
+)
+
 class WebViewJobRunner(
     context: Context,
     val job: IncomingMessage.Job,
     private val proxy: ProxyEntry?,
     private val restoreCookies: List<Pair<String, String>>,
-    private val onResult: (jobId: String, status: String, loginCode: String?, reason: String?, lastState: String?) -> Unit,
+    private val onResult: (result: JobResult) -> Unit,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
-    private val onStateChange: (jobId: String, state: String) -> Unit
+    private val onStateChange: (jobId: String, state: String) -> Unit,
+    private val onLog: (message: String) -> Unit
 ) {
     private val appContext = context.applicationContext
     private val contextWrapper = MutableContextWrapper(appContext)
@@ -202,7 +213,7 @@ class WebViewJobRunner(
                 val url = request.url?.toString() ?: return false
                 val code = UrlUtils.extractLoginCodeFromRedirectUrl(url)
                 if (code != null) {
-                    WorkerState.log("job ${Protocol.shortId(job.id)} — captured login code from redirect")
+                    onLog("job ${Protocol.shortId(job.id)} — captured login code from redirect")
                     finishWithResult(Protocol.STATUS_SUCCESS, code, null)
                     return true
                 }
@@ -216,7 +227,7 @@ class WebViewJobRunner(
                 val code = UrlUtils.extractLoginCodeFromRedirectUrl(url)
                 if (code != null) {
                     view.stopLoading()
-                    WorkerState.log("job ${Protocol.shortId(job.id)} — captured login code from redirect")
+                    onLog("job ${Protocol.shortId(job.id)} — captured login code from redirect")
                     finishWithResult(Protocol.STATUS_SUCCESS, code, null)
                 }
             }
@@ -295,7 +306,7 @@ class WebViewJobRunner(
     }
 
     /**
-     * Sets this job's proxy for the app's WebViews (or removes the last job's), then
+     * Sets this job's proxy for this process's WebViews (or removes the last job's), then
      * continues. The rule has no direct fallback: if the proxy is down the page fails
      * to load. The WebSocket to the helper is not a WebView and stays direct.
      */
@@ -395,8 +406,22 @@ class WebViewJobRunner(
             if (finished) return@post
             finished = true
             val finalState = lastState
+            val cookies = botCheckCookiesAfter(status)
             cleanupWebView()
-            onResult(job.id, status, loginCode, reason, finalState)
+            onResult(JobResult(job.id, status, loginCode, reason, finalState, cookies))
+        }
+    }
+
+    /**
+     * The bot-check cookies to keep for this route's next login: only when PTC itself
+     * answered. After any other ending the route starts again as a fresh visitor.
+     */
+    private fun botCheckCookiesAfter(status: String): List<Pair<String, String>> {
+        if (!BotCheckCookies.reachedPtc(status)) return emptyList()
+        return try {
+            BotCheckCookies.select(CookieManager.getInstance().getCookie(ALLOWED_ORIGIN))
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 

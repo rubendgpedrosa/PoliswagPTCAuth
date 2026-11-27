@@ -30,6 +30,8 @@ data class WorkerSnapshot(
     val isServiceRunning: Boolean,
     val activeJobLabel: String?,
     val queuedCount: Int,
+    /** The slots whose login waits for a captcha to be solved by hand. */
+    val challengeSlots: List<Int>,
     val logs: List<String>
 )
 
@@ -44,8 +46,10 @@ object WorkerState {
     private var isServiceRunning: Boolean = false
     private var activeJobLabel: String? = null
     private var queuedCount: Int = 0
+    private var challengeSlots: List<Int> = emptyList()
     private val logEntries = ArrayDeque<String>(LOG_CAP)
 
+    /** The captcha page of the login running in this process, for its ChallengeActivity. */
     private var challengeSession: ChallengeSession? = null
 
     private val stateListeners = CopyOnWriteArraySet<(WorkerSnapshot) -> Unit>()
@@ -58,6 +62,7 @@ object WorkerState {
             isServiceRunning = isServiceRunning,
             activeJobLabel = activeJobLabel,
             queuedCount = queuedCount,
+            challengeSlots = challengeSlots,
             logs = logEntries.toList()
         )
     }
@@ -104,6 +109,14 @@ object WorkerState {
         val snap = synchronized(lock) {
             activeJobLabel = activeLabel
             queuedCount = queued
+            snapshotLocked()
+        }
+        notifyState(snap)
+    }
+
+    fun updateChallengeSlots(slots: List<Int>) {
+        val snap = synchronized(lock) {
+            challengeSlots = slots
             snapshotLocked()
         }
         notifyState(snap)
@@ -164,6 +177,7 @@ object WorkerState {
             isServiceRunning = isServiceRunning,
             activeJobLabel = activeJobLabel,
             queuedCount = queuedCount,
+            challengeSlots = challengeSlots,
             logs = logEntries.toList()
         )
     }

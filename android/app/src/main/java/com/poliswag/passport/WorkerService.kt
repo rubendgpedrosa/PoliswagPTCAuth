@@ -21,7 +21,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 
-class WorkerService : Service() {
+class WorkerService : Service(), SlotListener {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var prefs: WorkerPreferences
     private lateinit var notificationManager: NotificationManager
@@ -35,10 +35,25 @@ class WorkerService : Service() {
 
     private val pendingResults = ArrayDeque<String>()
     private val jobQueue = ArrayDeque<IncomingMessage.Job>()
-    private var activeRunner: WebViewJobRunner? = null
-    private var activeJobStartedAt: Long = 0L
+
+    /** A login that is running now, and where. */
+    private class ActiveJob(
+        val job: IncomingMessage.Job,
+        val slot: LoginSlot,
+        val route: String,
+        val startedAt: Long
+    ) {
+        var lastState: String? = null
+        var challenge = false
+    }
+
+    private val slots = mutableListOf<LoginSlot>()
+    private val active = LinkedHashMap<String, ActiveJob>() // by job ID
 
     private val reconnectRunnable = Runnable { connectWebSocket() }
+    private val releaseSlotsRunnable = Runnable {
+        if (active.isEmpty()) slots.forEach { it.release() }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -68,6 +83,7 @@ class WorkerService : Service() {
         replaced = false
         backoffMs = INITIAL_BACKOFF_MS
         prefs.autoStart = true // start again after a reboot, until the user presses Stop
+        prepareSlots()
         if (!android.provider.Settings.canDrawOverlays(this)) {
             WorkerState.log("tip: allow \"Display over other apps\" so login pages count as visible (fewer bot checks)")
         }
@@ -94,10 +110,7 @@ class WorkerService : Service() {
         isStopping = true
         mainHandler.removeCallbacks(reconnectRunnable)
         closeWebSocket()
-        cancelActiveJobOnly()
-        jobQueue.clear()
-        releaseWakeLock()
-        dismissChallengeNotification()
+        cancelAllJobs()
         if (!replaced) {
             WorkerState.updateConnection(ConnectionStatus.STOPPED, "", running = false)
         }
@@ -194,10 +207,7 @@ class WorkerService : Service() {
             replaced = true
             isStopping = true
             mainHandler.removeCallbacks(reconnectRunnable)
-            cancelActiveJobOnly()
-            jobQueue.clear()
-            releaseWakeLock()
-            dismissChallengeNotification()
+            cancelAllJobs()
             val detail = "another connection with this worker ID took over"
             WorkerState.updateConnection(ConnectionStatus.REPLACED, detail, running = false)
             WorkerState.updateJobs(null, 0)
@@ -248,6 +258,32 @@ class WorkerService : Service() {
         }
     }
 
+    /**
+     * Sets up the slots for this run, once. Settings cannot change while the worker
+     * runs, so the count holds until it stops.
+     */
+    private fun prepareSlots() {
+        if (slots.isNotEmpty()) return
+        val proxyCount = Proxies.parseList(prefs.proxies).proxies.size
+        val count = Parallel.slots(prefs.parallelLogins, proxyCount, Build.VERSION.SDK_INT)
+        slots.add(LocalSlot(this, this))
+        for (index in 1 until count) slots.add(RemoteSlot(this, index, this))
+        if (count > 1) WorkerState.log("running up to $count logins at once")
+        if (prefs.parallelLogins > count) {
+            WorkerState.log("tip: $count at once, not ${prefs.parallelLogins}: each login at the same time needs its own proxy")
+        }
+
+        // Logins that never finished (the app was killed) leave their route's cookies
+        // in an unknown state: drop them.
+        val unfinished = prefs.loginsInProgress
+        if (unfinished.isNotEmpty()) {
+            val jars = BotCheckCookies.loadJars(prefs.cookieJars)
+            jars.keys.removeAll(unfinished)
+            prefs.cookieJars = BotCheckCookies.dumpJars(jars)
+            prefs.loginsInProgress = emptySet()
+        }
+    }
+
     private fun enqueueJob(job: IncomingMessage.Job) {
         val check = UrlUtils.validateJobUrl(job.url)
         if (!check.ok) {
@@ -256,140 +292,132 @@ class WorkerService : Service() {
             return
         }
         jobQueue.addLast(job)
-        if (activeRunner != null) {
-            WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} queued (position ${jobQueue.size})")
-        }
-        updateJobState()
         pumpQueue()
+        val position = jobQueue.indexOfFirst { it.id == job.id }
+        if (position >= 0) {
+            WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} queued (position ${position + 1})")
+        }
     }
 
+    /** Starts waiting logins while there is a free slot and a proxy no running login uses. */
     private fun pumpQueue() {
         if (isStopping || replaced) return
-        if (activeRunner != null) return
-        val next = jobQueue.removeFirstOrNull()
-        if (next == null) {
-            releaseWakeLock()
-            updateJobState()
-            updateStatusNotification(currentNotificationSummary())
-            return
-        }
-
-        acquireWakeLock()
-        activeJobStartedAt = System.currentTimeMillis()
-        val proxy = prefs.nextProxy()
-        val route = BotCheckCookies.routeOf(proxy)
-        val jars = BotCheckCookies.loadJars(prefs.cookieJars)
-        // A login that never finished (cancelled, app killed) leaves its route's
-        // cookies in an unknown state: drop them.
-        prefs.loginInProgressRoute.takeIf { it.isNotEmpty() }?.let { jars.remove(it) }
-        BotCheckCookies.prune(jars, Proxies.parseList(prefs.proxies).proxies)
-        val restoreCookies = jars[route] ?: emptyList()
-        prefs.cookieJars = BotCheckCookies.dumpJars(jars)
-        prefs.loginInProgressRoute = route
-        val via = if (proxy != null) " via proxy ${proxy.label}" else ""
-        WorkerState.log("job ${Protocol.shortId(next.id)} for ${next.username} — starting$via")
-
-        val runner = WebViewJobRunner(
-            context = this,
-            job = next,
-            proxy = proxy,
-            restoreCookies = restoreCookies,
-            onResult = { jobId, status, loginCode, reason, lastState ->
-                handleJobFinished(jobId, next.username, status, loginCode, reason, lastState)
-            },
-            onChallenge = { jobId, session ->
-                handleJobChallenge(jobId, session)
-            },
-            onStateChange = { jobId, state ->
-                if (state != "success" && state != "challenge") {
-                    WorkerState.log("job ${Protocol.shortId(jobId)} ${next.username} — page: $state")
-                }
+        val proxies = Proxies.parseList(prefs.proxies).proxies
+        while (jobQueue.isNotEmpty()) {
+            val slot = slots.firstOrNull { s -> active.values.none { it.slot === s } } ?: break
+            val busyRoutes = active.values.map { it.route }.toSet()
+            val proxy: ProxyEntry?
+            if (proxies.isEmpty()) {
+                if (BotCheckCookies.DIRECT in busyRoutes) break
+                proxy = null
+            } else {
+                val index = Parallel.pickProxy(proxies, prefs.proxyIndex, busyRoutes)
+                if (index < 0) break
+                proxy = proxies[index]
+                prefs.proxyIndex = (index + 1) % proxies.size
             }
-        )
-        activeRunner = runner
+            startJob(slot, jobQueue.removeFirst(), proxy, proxies)
+        }
+        if (active.isEmpty()) {
+            releaseWakeLock()
+            mainHandler.removeCallbacks(releaseSlotsRunnable)
+            mainHandler.postDelayed(releaseSlotsRunnable, SLOT_IDLE_RELEASE_MS)
+        }
         updateJobState()
         updateStatusNotification(currentNotificationSummary())
-        runner.start()
     }
 
-    private fun handleJobFinished(
-        jobId: String,
-        username: String,
-        status: String,
-        loginCode: String?,
-        reason: String?,
-        lastState: String?
-    ) {
-        if (activeRunner?.job?.id != jobId) return
-        activeRunner = null
-        saveCookieJarAfterLogin(status)
-        dismissChallengeNotification()
-        releaseWakeLock()
+    private fun startJob(slot: LoginSlot, job: IncomingMessage.Job, proxy: ProxyEntry?, proxies: List<ProxyEntry>) {
+        mainHandler.removeCallbacks(releaseSlotsRunnable)
+        acquireWakeLock()
+        val route = BotCheckCookies.routeOf(proxy)
+        val jars = BotCheckCookies.loadJars(prefs.cookieJars)
+        BotCheckCookies.prune(jars, proxies)
+        val restoreCookies = jars[route] ?: emptyList()
+        prefs.cookieJars = BotCheckCookies.dumpJars(jars)
+        prefs.loginsInProgress = prefs.loginsInProgress + route
+        val via = if (proxy != null) " via proxy ${proxy.label}" else ""
+        WorkerState.log("job ${Protocol.shortId(job.id)} for ${job.username} — starting$via")
+
+        active[job.id] = ActiveJob(job, slot, route, System.currentTimeMillis())
+        slot.start(job, proxy, restoreCookies)
+    }
+
+    override fun onSlotState(slot: Int, jobId: String, state: String) {
+        val running = active[jobId] ?: return
+        running.lastState = state
+        if (state != "success" && state != "challenge") {
+            WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — page: $state")
+        }
+    }
+
+    override fun onSlotLog(slot: Int, message: String) {
+        WorkerState.log(message)
+    }
+
+    override fun onSlotResult(slot: Int, result: JobResult) {
+        val finished = active.remove(result.jobId) ?: return
+        finishRoute(finished.route, result.cookies)
+        clearChallenge(finished)
 
         val payload = Protocol.serializeResult(
-            id = jobId,
-            status = status,
-            loginCode = if (status == Protocol.STATUS_SUCCESS) loginCode else null
+            id = result.jobId,
+            status = result.status,
+            loginCode = if (result.status == Protocol.STATUS_SUCCESS) result.loginCode else null
         )
         sendResultPayload(payload)
 
         val why = when {
-            !reason.isNullOrBlank() -> " ($reason)"
-            status != Protocol.STATUS_SUCCESS && !lastState.isNullOrBlank() -> " (last page: $lastState)"
+            !result.reason.isNullOrBlank() -> " (${result.reason})"
+            result.status != Protocol.STATUS_SUCCESS && !result.lastState.isNullOrBlank() -> " (last page: ${result.lastState})"
             else -> ""
         }
-        WorkerState.log("job ${Protocol.shortId(jobId)} $username -> $status in ${formatElapsed(activeJobStartedAt)}$why")
-        updateJobState()
+        WorkerState.log("job ${Protocol.shortId(result.jobId)} ${finished.job.username} -> ${result.status} in ${formatElapsed(finished.startedAt)}$why")
         pumpQueue()
     }
 
     /**
-     * Keeps this route's bot-check cookies for its next login if PTC itself answered;
-     * otherwise forgets them, so that route starts as a fresh visitor.
+     * Ends a login's hold on its route. [cookies] are the bot-check cookies to keep
+     * for the route's next login; none means the route starts as a fresh visitor.
      */
-    private fun saveCookieJarAfterLogin(status: String) {
-        val route = prefs.loginInProgressRoute
-        prefs.loginInProgressRoute = ""
-        if (route.isEmpty()) return
+    private fun finishRoute(route: String, cookies: List<Pair<String, String>>) {
+        prefs.loginsInProgress = prefs.loginsInProgress - route
         val jars = BotCheckCookies.loadJars(prefs.cookieJars)
-        val cookies = if (BotCheckCookies.reachedPtc(status)) {
-            try {
-                BotCheckCookies.select(
-                    android.webkit.CookieManager.getInstance().getCookie(WebViewJobRunner.ALLOWED_ORIGIN)
-                )
-            } catch (_: Exception) {
-                emptyList()
-            }
-        } else {
-            emptyList()
-        }
         if (cookies.isEmpty()) jars.remove(route) else jars[route] = cookies
         prefs.cookieJars = BotCheckCookies.dumpJars(jars)
     }
 
-    private fun handleJobChallenge(jobId: String, session: ChallengeSession) {
-        if (activeRunner?.job?.id != jobId) return
-        WorkerState.setChallengeSession(session)
-        WorkerState.log("job ${Protocol.shortId(jobId)} ${session.username} — challenge after ${formatElapsed(activeJobStartedAt)}")
+    override fun onSlotChallenge(slot: Int, jobId: String) {
+        val running = active[jobId] ?: return
+        running.challenge = true
+        publishChallenges()
+        WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — challenge after ${formatElapsed(running.startedAt)}")
         try {
             webSocket?.send(Protocol.serializeChallenge(jobId))
         } catch (_: Exception) {
         }
-        postChallengeNotification(session.username)
+        postChallengeNotification(slot, running.job.username)
+    }
+
+    private fun clearChallenge(job: ActiveJob) {
+        if (!job.challenge) return
+        notificationManager.cancel(CHALLENGE_NOTIFICATION_ID + job.slot.index)
+        publishChallenges()
+    }
+
+    /** Tells the app's screen which slots wait for a captcha. */
+    private fun publishChallenges() {
+        WorkerState.updateChallengeSlots(active.values.filter { it.challenge }.map { it.slot.index })
     }
 
     private fun cancelJob(id: String, status: String) {
-        val current = activeRunner
-        if (current != null && current.job.id == id) {
-            val lastState = current.lastState
-            val username = current.job.username
-            activeRunner = null
-            current.cancel()
-            dismissChallengeNotification()
-            releaseWakeLock()
-            val last = if (!lastState.isNullOrBlank()) " (last page: $lastState)" else ""
-            WorkerState.log("job ${Protocol.shortId(id)} $username -> $status in ${formatElapsed(activeJobStartedAt)} (server cancelled)$last")
-            updateJobState()
+        val running = active.remove(id)
+        if (running != null) {
+            running.slot.cancel(id)
+            finishRoute(running.route, emptyList())
+            clearChallenge(running)
+            val last = if (!running.lastState.isNullOrBlank()) " (last page: ${running.lastState})" else ""
+            WorkerState.log("job ${Protocol.shortId(id)} ${running.job.username} -> $status in ${formatElapsed(running.startedAt)} (server cancelled)$last")
             pumpQueue()
             return
         }
@@ -406,10 +434,19 @@ class WorkerService : Service() {
         }
     }
 
-    private fun cancelActiveJobOnly() {
-        val current = activeRunner
-        activeRunner = null
-        current?.cancel()
+    /** Stops every login without a result and lets the slot processes go. */
+    private fun cancelAllJobs() {
+        mainHandler.removeCallbacks(releaseSlotsRunnable)
+        for (running in active.values.toList()) {
+            running.slot.cancel(running.job.id)
+            finishRoute(running.route, emptyList())
+            notificationManager.cancel(CHALLENGE_NOTIFICATION_ID + running.slot.index)
+        }
+        active.clear()
+        jobQueue.clear()
+        slots.forEach { it.release() }
+        WorkerState.updateChallengeSlots(emptyList())
+        releaseWakeLock()
     }
 
     private fun sendResultPayload(payload: String) {
@@ -434,10 +471,8 @@ class WorkerService : Service() {
 
     private fun acquireWakeLock() {
         try {
-            val wl = wakeLock ?: return
-            if (!wl.isHeld) {
-                wl.acquire(WAKELOCK_TIMEOUT_MS)
-            }
+            // Not reference counted: each new login just pushes the timeout out.
+            wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
         } catch (_: Exception) {
         }
     }
@@ -453,21 +488,16 @@ class WorkerService : Service() {
     }
 
     private fun updateJobState() {
-        val active = activeRunner?.job
-        val label = active?.let { "${it.username} (${Protocol.shortId(it.id)})" }
+        val label = active.values
+            .joinToString(", ") { "${it.job.username} (${Protocol.shortId(it.job.id)})" }
+            .ifEmpty { null }
         WorkerState.updateJobs(label, jobQueue.size)
     }
 
     private fun currentNotificationSummary(): String {
-        val active = activeRunner?.job
-        return when {
-            active != null && jobQueue.isNotEmpty() ->
-                "Running: ${active.username} (+${jobQueue.size} queued)"
-            active != null ->
-                "Running: ${active.username}"
-            else ->
-                "Connected — waiting for jobs"
-        }
+        if (active.isEmpty()) return "Connected — waiting for jobs"
+        val names = active.values.joinToString(", ") { it.job.username }
+        return if (jobQueue.isNotEmpty()) "Running: $names (+${jobQueue.size} queued)" else "Running: $names"
     }
 
     private fun createNotificationChannels() {
@@ -514,13 +544,14 @@ class WorkerService : Service() {
         notificationManager.notify(STATUS_NOTIFICATION_ID, buildStatusNotification(text))
     }
 
-    private fun postChallengeNotification(username: String) {
-        val challengeIntent = Intent(this, ChallengeActivity::class.java).apply {
+    /** One notification per slot: it opens the captcha screen in that slot's process. */
+    private fun postChallengeNotification(slot: Int, username: String) {
+        val challengeIntent = Intent(this, ChallengeScreens.forSlot(slot)).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             this,
-            1,
+            1 + slot,
             challengeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -533,11 +564,7 @@ class WorkerService : Service() {
             .setAutoCancel(false)
             .setContentIntent(pendingIntent)
             .build()
-        notificationManager.notify(CHALLENGE_NOTIFICATION_ID, notification)
-    }
-
-    private fun dismissChallengeNotification() {
-        notificationManager.cancel(CHALLENGE_NOTIFICATION_ID)
+        notificationManager.notify(CHALLENGE_NOTIFICATION_ID + slot, notification)
     }
 
     private fun formatElapsed(startedAt: Long): String {
@@ -552,10 +579,11 @@ class WorkerService : Service() {
         private const val CHANNEL_STATUS = "worker_status"
         private const val CHANNEL_CHALLENGE = "challenge_alerts"
         private const val STATUS_NOTIFICATION_ID = 1001
-        private const val CHALLENGE_NOTIFICATION_ID = 1002
+        private const val CHALLENGE_NOTIFICATION_ID = 1002 // plus the slot number
 
         private const val INITIAL_BACKOFF_MS = 2_000L
         private const val MAX_BACKOFF_MS = 30_000L
         private const val WAKELOCK_TIMEOUT_MS = 11L * 60L * 1000L
+        private const val SLOT_IDLE_RELEASE_MS = 60_000L
     }
 }

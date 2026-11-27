@@ -343,7 +343,7 @@ func (a *App) expireJobsAfterGrace(wc *workerConn) {
 
 // dispatch hands every waiting job to a connected worker, each time picking the one
 // with the fewest jobs in progress. A worker may run jobs in parallel (browser tabs)
-// or queue them itself (the Android app runs one at a time).
+// or queue them itself (the Android app runs one at a time unless set to run more).
 func (a *App) dispatch() {
 	for {
 		a.mu.Lock()

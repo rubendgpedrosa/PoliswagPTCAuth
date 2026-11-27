@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
+        android:name=".PassportApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -53,5 +54,41 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Persistent WebSocket worker that executes PTC login jobs in a WebView" />
         </service>
+
+        <!--
+            Extra logins at the same time. Each runs in a process of its own, because a
+            WebView proxy and cookie store belong to a whole process. A slot's captcha
+            screen lives in the same process as its login page.
+        -->
+        <service
+            android:name=".SlotService1"
+            android:exported="false"
+            android:process=":slot1" />
+        <activity
+            android:name=".ChallengeActivity1"
+            android:exported="false"
+            android:process=":slot1"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service
+            android:name=".SlotService2"
+            android:exported="false"
+            android:process=":slot2" />
+        <activity
+            android:name=".ChallengeActivity2"
+            android:exported="false"
+            android:process=":slot2"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service
+            android:name=".SlotService3"
+            android:exported="false"
+            android:process=":slot3" />
+        <activity
+            android:name=".ChallengeActivity3"
+            android:exported="false"
+            android:process=":slot3"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>
 </manifest>

@@ -34,14 +34,19 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putString(KEY_PROXIES, value.trim()).apply()
         }
 
-    /** Picks the next proxy in turn, or null when none is configured. */
-    fun nextProxy(): ProxyEntry? {
-        val list = Proxies.parseList(proxies).proxies
-        if (list.isEmpty()) return null
-        val index = prefs.getInt(KEY_PROXY_INDEX, 0)
-        prefs.edit().putInt(KEY_PROXY_INDEX, (index + 1) % list.size).apply()
-        return list[index % list.size]
-    }
+    /** How many logins the user wants at once (see Parallel.slots for what is used). */
+    var parallelLogins: Int
+        get() = prefs.getInt(KEY_PARALLEL, 1).coerceIn(1, Parallel.MAX)
+        set(value) {
+            prefs.edit().putInt(KEY_PARALLEL, value.coerceIn(1, Parallel.MAX)).apply()
+        }
+
+    /** Where the turn-taking through the proxy list has got to. */
+    var proxyIndex: Int
+        get() = prefs.getInt(KEY_PROXY_INDEX, 0)
+        set(value) {
+            prefs.edit().putInt(KEY_PROXY_INDEX, value).apply()
+        }
 
     /** Saved bot-check cookies per route, as JSON (see BotCheckCookies.loadJars). */
     var cookieJars: String
@@ -51,13 +56,13 @@ class WorkerPreferences(context: Context) {
         }
 
     /**
-     * The route of the login that is running now, or empty. Still set at the next
-     * login means the last one never finished (cancelled, or the app was killed).
+     * The routes of the logins that are running now. Any still listed when the worker
+     * starts belong to logins that never finished (the app was killed).
      */
-    var loginInProgressRoute: String
-        get() = prefs.getString(KEY_LOGIN_IN_PROGRESS, "") ?: ""
+    var loginsInProgress: Set<String>
+        get() = (prefs.getString(KEY_LOGIN_IN_PROGRESS, "") ?: "").lines().filter { it.isNotEmpty() }.toSet()
         set(value) {
-            prefs.edit().putString(KEY_LOGIN_IN_PROGRESS, value).apply()
+            prefs.edit().putString(KEY_LOGIN_IN_PROGRESS, value.joinToString("\n")).apply()
         }
 
     val workerId: String
@@ -79,6 +84,7 @@ class WorkerPreferences(context: Context) {
         private const val KEY_COOKIE_JARS = "cookie_jars"
         private const val KEY_LOGIN_IN_PROGRESS = "login_in_progress_route"
         private const val KEY_PROXY_INDEX = "proxy_index"
+        private const val KEY_PARALLEL = "parallel_logins"
         private const val ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         private val random = SecureRandom()
 
