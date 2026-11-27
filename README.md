@@ -277,6 +277,7 @@ values.
 | `PORT` | `5090` | Port the helper listens on. |
 | `JOB_TIMEOUT_MS` | `600000` | How long a login may take (10 minutes) before the helper gives up. |
 | `LOCAL_WORKERS` | `true` (`false` in Docker) | Lets the extension on the helper's own PC connect without the token. |
+| `UPDATE_CHECK` | `true` | Once a day the helper asks this project's GitHub release page for the newest version, logs it when it is newer, and tells the app and the extension so they can show a small "update available" notice. Set `false` to turn it off. |
 | `TLS_KEY`, `TLS_CERT`, `WSS_PORT` | made by `cert` | Your own certificate for secure connections, and its port (`5443`). |
 
 Set `LOCAL_WORKERS=false` if anything on the helper's machine passes outside

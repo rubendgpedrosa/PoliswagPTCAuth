@@ -70,6 +70,11 @@ out through the phone's own connection.
   is thrown away when a login through that proxy fails or is cancelled, so a block
   picked up on one proxy never follows the device to another.
 
+- **Update notice.** When a newer version has been released, a yellow line under
+  the app's name says so; tap it to open the download page. The app does not check
+  by itself: the helper checks once a day and tells the app. Nothing shows if the
+  helper's check is turned off (`UPDATE_CHECK=false`) or the helper is older than 1.2.0.
+
 ## If logins keep failing
 
 - **The page shows an error instead of the login form** (often "Error 15"): PTC's

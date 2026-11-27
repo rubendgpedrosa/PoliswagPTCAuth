@@ -22,6 +22,22 @@ function wsUrls() {
   return helper.local ? LOCAL_WS_URLS : [helper.wsUrl];
 }
 
+// Shows a small "update available" link when the helper knows of a newer release.
+// The helper does the checking (once a day); this page contacts nothing new.
+function showUpdateNotice(latestVersion) {
+  const el = document.getElementById('updateNotice');
+  if (!el) return;
+  const installed = chrome.runtime.getManifest().version;
+  if (!versionLogic.isNewer(latestVersion, installed)) {
+    el.hidden = true;
+    return;
+  }
+  el.textContent = `Update available: ${latestVersion}`;
+  el.title = `You have ${installed}. Click to open the download page.`;
+  el.href = versionLogic.RELEASES_URL;
+  el.hidden = false;
+}
+
 function healthUrl() {
   return helper.local ? LOCAL_HEALTH_URL : helper.healthUrl;
 }
@@ -398,6 +414,7 @@ function connect() {
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'job') startJob(msg);
     else if (msg.type === 'cancel') cancelJob(msg.id, msg.status || 'CANCELLED');
+    else if (msg.type === 'info') showUpdateNotice(msg.latest_version);
   };
 }
 

@@ -60,7 +60,14 @@ Helper → worker:
 ```json
 {"type": "job", "id": "<uuid>", "username": "…", "password": "…", "url": "https://access.pokemon.com/…"}
 {"type": "cancel", "id": "<uuid>", "status": "TIMEOUT | CANCELLED | ERROR"}
+{"type": "info", "helper_version": "1.2.0", "latest_version": "1.3.0"}
 ```
+
+`info` tells the worker which versions exist, so it can show a notice when it is out
+of date. The helper sends it when a worker connects (once it knows the newest
+release) and again when its daily check finds a new one. A worker compares
+`latest_version` with its own version and must ignore the message if it cannot. With
+`UPDATE_CHECK=false` the helper never sends it.
 
 - `url` is always `https://access.pokemon.com/…`. Workers must still check this
   and answer `ERROR` otherwise.

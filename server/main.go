@@ -18,7 +18,7 @@ import (
 )
 
 // version is set at release time with -ldflags "-X main.version=<tag>".
-var version = "1.1.0"
+var version = "1.2.0"
 
 type Config struct {
 	Host       string
@@ -32,10 +32,12 @@ type Config struct {
 	// LocalWorkers lets loopback extension pages connect without the token. Turn it
 	// off when a reverse proxy on this host forwards outside traffic to the helper.
 	LocalWorkers bool
-	StateDir     string
-	TLSKey       string
-	TLSCert      string
-	StatsFile    string
+	// UpdateCheck lets the helper ask the project's release page once a day.
+	UpdateCheck bool
+	StateDir    string
+	TLSKey      string
+	TLSCert     string
+	StatsFile   string
 }
 
 func main() {
@@ -114,6 +116,7 @@ Environment:
   AUTH_SECRET=
   WORKER_TOKEN=
   LOCAL_WORKERS=true
+  UPDATE_CHECK=true
   POLISWAG_STATE_DIR=
   TLS_KEY=
   TLS_CERT=`)
@@ -138,6 +141,7 @@ func loadConfig() Config {
 		AuthSecret:   os.Getenv("AUTH_SECRET"),
 		WorkerToken:  os.Getenv("WORKER_TOKEN"),
 		LocalWorkers: envBool("LOCAL_WORKERS", true),
+		UpdateCheck:  envBool("UPDATE_CHECK", true),
 		StateDir:     stateDir,
 		TLSKey:       tlsKey,
 		TLSCert:      tlsCert,
@@ -147,10 +151,25 @@ func loadConfig() Config {
 
 func serve(cfg Config, logger *log.Logger) error {
 	stats := NewStatsStore(cfg.StatsFile)
-	app := NewApp(NewJobQueue(cfg.JobTimeout), cfg.AuthSecret, stats, logger, AppOptions{
+	// Once a day the helper asks the project's release page for the newest version
+	// and tells its workers, so the app and the extension can say when they are out
+	// of date without contacting anything themselves. UPDATE_CHECK=false turns it off.
+	var updates *UpdateChecker
+	var app *App
+	if cfg.UpdateCheck {
+		updates = NewUpdateChecker(version, logger, func(string) { app.BroadcastInfo() })
+	}
+	app = NewApp(NewJobQueue(cfg.JobTimeout), cfg.AuthSecret, stats, logger, AppOptions{
 		WorkerToken:  cfg.WorkerToken,
 		NoLocalTrust: !cfg.LocalWorkers,
+		Version:      version,
+		Updates:      updates,
 	})
+	if updates != nil {
+		updateCtx, stopUpdates := context.WithCancel(context.Background())
+		defer stopUpdates()
+		go updates.Run(updateCtx)
+	}
 	if cfg.WorkerToken == "" && !cfg.LocalWorkers {
 		logger.Printf("warning: WORKER_TOKEN is unset and LOCAL_WORKERS=false; no worker can connect")
 	}
@@ -284,6 +303,7 @@ func printEnv(cfg Config) {
 	fmt.Printf("AUTH_SECRET=%s\n", setUnset(cfg.AuthSecret))
 	fmt.Printf("WORKER_TOKEN=%s\n", setUnset(cfg.WorkerToken))
 	fmt.Printf("LOCAL_WORKERS=%t\n", cfg.LocalWorkers)
+	fmt.Printf("UPDATE_CHECK=%t\n", cfg.UpdateCheck)
 	fmt.Printf("POLISWAG_STATE_DIR=%s\n", cfg.StateDir)
 	fmt.Printf("TLS_KEY=%s\n", cfg.TLSKey)
 	fmt.Printf("TLS_CERT=%s\n", cfg.TLSCert)

@@ -259,6 +259,11 @@ class WorkerService : Service(), SlotListener {
         when (val msg = Protocol.parseIncoming(text)) {
             is IncomingMessage.Job -> enqueueJob(msg)
             is IncomingMessage.Cancel -> cancelJob(msg.id, msg.status)
+            is IncomingMessage.Info -> {
+                // Remembered, so the notice is still there after a restart.
+                prefs.latestVersion = msg.latestVersion
+                WorkerState.updateLatestVersion(msg.latestVersion)
+            }
             null -> Unit
         }
     }

@@ -15,6 +15,12 @@ sealed class IncomingMessage {
         val id: String,
         val status: String
     ) : IncomingMessage()
+
+    /** The helper's own version and the newest released one ("" if it does not know). */
+    data class Info(
+        val helperVersion: String,
+        val latestVersion: String
+    ) : IncomingMessage()
 }
 
 object Protocol {
@@ -48,6 +54,10 @@ object Protocol {
                 val status = obj.optString("status", "CANCELLED").ifEmpty { "CANCELLED" }
                 IncomingMessage.Cancel(id = id, status = status)
             }
+            "info" -> IncomingMessage.Info(
+                helperVersion = obj.optString("helper_version", ""),
+                latestVersion = obj.optString("latest_version", "")
+            )
             else -> null
         }
     }

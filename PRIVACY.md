@@ -16,8 +16,13 @@ official Pokémon Trainer Club login site.
 - It does **not** store credentials or login codes.
 - It does **not** send any data to the developer.
 - It does **not** send any data to third parties or analytics services.
-- It contacts no remote servers other than the official Pokémon login site; all
-  helper communication is to `127.0.0.1` (the user's own machine).
+- The extension and the Android app contact no remote servers other than the
+  official Pokémon login site and the user's own helper.
+- The helper, once a day, asks this project's public release page on GitHub which
+  version is newest, so it can tell the user when an update exists. That request
+  carries no account data and nothing about the user's setup; like any web request,
+  GitHub sees the IP address it comes from. Set `UPDATE_CHECK=false` on the helper
+  to turn it off.
 
 ## Contact
 

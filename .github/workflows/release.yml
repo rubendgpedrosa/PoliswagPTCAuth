@@ -96,6 +96,14 @@ jobs:
         run: node --test --test-force-exit test/*.js
         working-directory: extension
 
+      # Keep the extension's version in step with the release, or its "update
+      # available" notice would compare against a stale number.
+      - name: Set extension version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          jq --arg v "${GITHUB_REF_NAME#v}" '.version = $v' extension/manifest.json > manifest.tmp
+          mv manifest.tmp extension/manifest.json
+
       - name: Package extension
         run: |
           mkdir -p dist

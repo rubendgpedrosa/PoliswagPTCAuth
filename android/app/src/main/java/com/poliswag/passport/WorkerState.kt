@@ -32,6 +32,8 @@ data class WorkerSnapshot(
     val queuedCount: Int,
     /** The slots whose login waits for a captcha to be solved by hand. */
     val challengeSlots: List<Int>,
+    /** The newest released version the helper knows of, or empty. */
+    val latestVersion: String,
     val logs: List<String>
 )
 
@@ -47,6 +49,7 @@ object WorkerState {
     private var activeJobLabel: String? = null
     private var queuedCount: Int = 0
     private var challengeSlots: List<Int> = emptyList()
+    private var latestVersion: String = ""
     private val logEntries = ArrayDeque<String>(LOG_CAP)
 
     /** The captcha page of the login running in this process, for its ChallengeActivity. */
@@ -63,6 +66,7 @@ object WorkerState {
             activeJobLabel = activeJobLabel,
             queuedCount = queuedCount,
             challengeSlots = challengeSlots,
+            latestVersion = latestVersion,
             logs = logEntries.toList()
         )
     }
@@ -109,6 +113,14 @@ object WorkerState {
         val snap = synchronized(lock) {
             activeJobLabel = activeLabel
             queuedCount = queued
+            snapshotLocked()
+        }
+        notifyState(snap)
+    }
+
+    fun updateLatestVersion(version: String) {
+        val snap = synchronized(lock) {
+            latestVersion = version
             snapshotLocked()
         }
         notifyState(snap)
@@ -178,6 +190,7 @@ object WorkerState {
             activeJobLabel = activeJobLabel,
             queuedCount = queuedCount,
             challengeSlots = challengeSlots,
+            latestVersion = latestVersion,
             logs = logEntries.toList()
         )
     }

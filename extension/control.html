@@ -66,6 +66,20 @@
         color: var(--muted);
         font-size: 13px;
       }
+      .update-notice {
+        display: inline-block;
+        margin: 2px 0 4px;
+        padding: 2px 10px;
+        border: 1px solid #f4cc64;
+        border-radius: 999px;
+        color: #f4cc64;
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .update-notice[hidden] { display: none; }
+      .update-notice:hover { background: rgba(244, 204, 100, 0.12); }
+
       .pill {
         display: inline-flex;
         align-items: center;
@@ -277,6 +291,7 @@
           <img src="icons/icon-128.png" alt="Poliswag Passport" />
           <div>
             <h1>Poliswag Passport</h1>
+            <a id="updateNotice" class="update-notice" target="_blank" rel="noopener noreferrer" hidden></a>
             <div class="subtle">Keep this tab open while Dragonite is running.</div>
           </div>
         </div>
@@ -349,6 +364,7 @@
     </main>
     <script src="lib/pageLogic.js"></script>
     <script src="lib/helperUrl.js"></script>
+    <script src="lib/version.js"></script>
     <script src="control.js"></script>
   </body>
 </html>

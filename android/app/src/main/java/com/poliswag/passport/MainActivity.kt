@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var perProxyInput: EditText
     private lateinit var proxyWaitInput: EditText
     private lateinit var memoryText: TextView
+    private lateinit var updateText: TextView
     private lateinit var overlayButton: Button
     private lateinit var workerIdText: TextView
     private lateinit var statusText: TextView
@@ -74,6 +75,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        // What the helper said last time, until it says again.
+        if (WorkerState.snapshot().latestVersion.isEmpty()) WorkerState.updateLatestVersion(prefs.latestVersion)
         WorkerState.addStateListener(stateListener)
         updateMemoryNote() // free memory changes while the app is away
         updateBatteryButton()
@@ -108,6 +111,21 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setTextColor(Ui.TEXT_MUTED)
         })
+        // Shown only when the helper has told us of a newer release.
+        updateText = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Ui.GOLD)
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Versions.RELEASES_URL)))
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, Versions.RELEASES_URL, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        root.addView(updateText)
 
         val statusCard = Ui.card(this)
         val statusRow = LinearLayout(this).apply {
@@ -309,6 +327,12 @@ class MainActivity : AppCompatActivity() {
         proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
     }
 
+    private fun installedVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (_: Exception) {
+        ""
+    }
+
     /**
      * Shows what the numbers on screen would cost in memory, and warns when that is
      * more than the phone has free. It only warns: the choice stays the user's.
@@ -378,6 +402,13 @@ class MainActivity : AppCompatActivity() {
         perProxyInput.isEnabled = !isRunning
         proxyWaitInput.isEnabled = !isRunning
         challengeSlots = snap.challengeSlots
+        val installed = installedVersion()
+        if (Versions.newer(snap.latestVersion, installed)) {
+            updateText.text = "Version ${snap.latestVersion} is available (this is $installed). Tap to open the download page."
+            updateText.visibility = View.VISIBLE
+        } else {
+            updateText.visibility = View.GONE
+        }
         openChallengeButton.visibility = if (challengeSlots.isNotEmpty()) View.VISIBLE else View.GONE
 
         statusText.text = snap.status.label

@@ -70,6 +70,13 @@ class WorkerPreferences(context: Context) {
         loginMemorySamples = (loginMemorySamples + mb).takeLast(MEMORY_SAMPLES_KEPT)
     }
 
+    /** The newest released version the helper last told us about, or empty. */
+    var latestVersion: String
+        get() = prefs.getString(KEY_LATEST_VERSION, "") ?: ""
+        set(value) {
+            prefs.edit().putString(KEY_LATEST_VERSION, value).apply()
+        }
+
     /** Where the turn-taking through the proxy list has got to. */
     var proxyIndex: Int
         get() = prefs.getInt(KEY_PROXY_INDEX, 0)
@@ -117,6 +124,7 @@ class WorkerPreferences(context: Context) {
         private const val KEY_PER_PROXY = "logins_per_proxy"
         private const val KEY_PROXY_WAIT = "proxy_wait_seconds"
         private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
+        private const val KEY_LATEST_VERSION = "latest_version"
         private const val MEMORY_SAMPLES_KEPT = 10
         private const val ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         private val random = SecureRandom()

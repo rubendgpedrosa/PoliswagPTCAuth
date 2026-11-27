@@ -48,7 +48,9 @@ type App struct {
 	started     time.Time
 	logger      *log.Logger
 	stats       *StatsStore
-	grace       time.Duration // see defaultReconnectGrace
+	grace       time.Duration  // see defaultReconnectGrace
+	version     string         // this helper's own version
+	updates     *UpdateChecker // nil when the update check is turned off
 
 	mu      sync.Mutex
 	workers map[string]*workerConn // connected workers by worker ID
@@ -67,6 +69,9 @@ type wsMessage struct {
 	ID        string `json:"id,omitempty"`
 	Status    string `json:"status,omitempty"`
 	LoginCode string `json:"login_code,omitempty"`
+	// Sent in an "info" message: this helper's version and the newest released one.
+	HelperVersion string `json:"helper_version,omitempty"`
+	LatestVersion string `json:"latest_version,omitempty"`
 }
 
 // AppOptions holds the optional App settings.
@@ -75,6 +80,9 @@ type AppOptions struct {
 	// NoLocalTrust disables token-free access for loopback extension pages. Set it
 	// when a reverse proxy on the same host forwards outside traffic to the helper.
 	NoLocalTrust bool
+	// Version is this helper's own version. Updates may be nil (check turned off).
+	Version string
+	Updates *UpdateChecker
 }
 
 func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.Logger, opts ...AppOptions) *App {
@@ -93,6 +101,8 @@ func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.L
 		authSecret:  authSecret,
 		workerToken: opt.WorkerToken,
 		localTrust:  !opt.NoLocalTrust,
+		version:     opt.Version,
+		updates:     opt.Updates,
 		started:     time.Now(),
 		logger:      logger,
 		stats:       stats,
@@ -131,6 +141,8 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"workers":             workers,
 		"pending_jobs":        a.queue.Pending(),
 		"uptime_seconds":      int(time.Since(a.started).Seconds()),
+		"version":             a.version,
+		"latest_version":      a.updates.Latest(), // "" until the first daily check answers
 		"stats":               a.stats.Snapshot(),
 	})
 }
@@ -273,6 +285,11 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
+	// Tell the worker which versions exist, so it can say when it is out of date.
+	// Nothing to tell until the first check has answered; BroadcastInfo follows up.
+	if info := a.infoMessage(); info.LatestVersion != "" {
+		_ = wc.send(info)
+	}
 	a.dispatch()
 
 	for {
@@ -424,6 +441,25 @@ func (a *App) sendCancel(id, status, username string) {
 		a.logger.Printf("[ws] cancel job %s (%s) for %s", shortID(id), status, username)
 	}
 	_ = target.send(map[string]string{"type": "cancel", "id": id, "status": status})
+}
+
+func (a *App) infoMessage() wsMessage {
+	return wsMessage{Type: "info", HelperVersion: a.version, LatestVersion: a.updates.Latest()}
+}
+
+// BroadcastInfo sends the versions to every connected worker again. Called when the
+// daily check finds a new release.
+func (a *App) BroadcastInfo() {
+	a.mu.Lock()
+	workers := make([]*workerConn, 0, len(a.workers))
+	for _, wc := range a.workers {
+		workers = append(workers, wc)
+	}
+	a.mu.Unlock()
+	msg := a.infoMessage()
+	for _, wc := range workers {
+		_ = wc.send(msg)
+	}
 }
 
 func (a *App) workerCount() int {
