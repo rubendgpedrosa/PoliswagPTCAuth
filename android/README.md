@@ -92,7 +92,7 @@ The screen closes by itself when the login finishes.
 ## Proxies (optional)
 
 To send PTC logins through proxies, type them in the **Proxies** box, one per line.
-Each login uses the next proxy on the list, in turn. Leave the box empty to connect
+Each login uses the next proxy on the list that has room, in turn. Leave the box empty to connect
 directly.
 
 ```text
@@ -114,18 +114,38 @@ socks5://host:port
 
 ## Several logins at once
 
-With two or more proxies the app can run logins side by side. Set **Logins at once**
-to a number from 1 to 4. The default is 1.
+The app can run logins side by side. Three settings decide how, and all three keep
+the old behaviour until you change them:
 
-- Each login running at the same time needs a proxy of its own, so the app never runs
-  more than there are proxies on the list. With 3 proxies and the setting on 4, it
-  runs 3. Without proxies it always runs one.
-- Each extra login is a second copy of the browser, in a process of its own. Count on
-  roughly 150 to 250 MB of memory for each while it runs. On a phone that is also
-  running a game, start with 2. The extra copies are let go a minute after the last
-  login ends.
+| Setting | Range | Default | What it does |
+|---|---|---|---|
+| Logins at once, in total | 1 to 16 | 1 | The most logins the phone runs at the same time. |
+| Logins at once per proxy or IP | 1 to 16 | 1 | How many of those may go through the same proxy. Without proxies, through the phone's own IP. |
+| Wait between logins on the same proxy or IP | 0 to 600 s | 0 | The shortest time between the start of one login and the start of the next through the same proxy. |
+
+Examples:
+
+- 3 proxies, 1 per proxy, total 16: runs 3 at once, one on each proxy.
+- 3 proxies, 2 per proxy, total 4: runs 4 at once, never more than 2 on one proxy.
+- No proxies, 2 per IP, total 2: runs 2 at once from the phone's own connection.
+- 100 proxies, 1 per proxy, total 16: runs 16 at once and takes the proxies in turn.
+- 1 proxy, wait 30: one login every 30 seconds at most.
+
+Good to know:
+
+- The app never runs more than the proxies can take (proxies times "per proxy"). The
+  event log says so when the total you asked for is higher.
+- Each login running at the same time is a whole browser in a process of its own.
+  Count on roughly 250 MB of memory for each while it runs, so memory is the real
+  limit. On a phone that is also running a game, start with 2. The extra ones are
+  let go a minute after the last login ends.
 - If Android kills one of them for memory, that login fails with "login process
   stopped" and the others carry on.
+- Logins that wait (for a free proxy, or for the wait time) still count against the
+  helper's time limit for a login, 10 minutes by default. A long wait with many
+  logins queued makes the last ones time out.
+- Two logins through one proxy share that proxy's bot-check cookies. If one of them
+  fails, the next login through that proxy starts as a new visitor.
 - When several logins need a captcha, each gets its own notification.
 - Needs Android 9 or newer. Older phones run one login at a time.
 

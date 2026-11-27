@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -50,7 +51,11 @@ class WorkerService : Service(), SlotListener {
     private val slots = mutableListOf<LoginSlot>()
     private val active = LinkedHashMap<String, ActiveJob>() // by job ID
 
+    /** When the last login through each route started (SystemClock.elapsedRealtime). */
+    private val lastStartByRoute = HashMap<String, Long>()
+
     private val reconnectRunnable = Runnable { connectWebSocket() }
+    private val pumpRunnable = Runnable { pumpQueue() }
     private val releaseSlotsRunnable = Runnable {
         if (active.isEmpty()) slots.forEach { it.release() }
     }
@@ -265,12 +270,17 @@ class WorkerService : Service(), SlotListener {
     private fun prepareSlots() {
         if (slots.isNotEmpty()) return
         val proxyCount = Proxies.parseList(prefs.proxies).proxies.size
-        val count = Parallel.slots(prefs.parallelLogins, proxyCount, Build.VERSION.SDK_INT)
+        val perProxy = prefs.loginsPerProxy
+        val count = Parallel.slots(prefs.parallelLogins, perProxy, proxyCount, Build.VERSION.SDK_INT)
         slots.add(LocalSlot(this, this))
         for (index in 1 until count) slots.add(RemoteSlot(this, index, this))
-        if (count > 1) WorkerState.log("running up to $count logins at once")
+        if (count > 1) WorkerState.log("running up to $count logins at once, $perProxy per proxy")
         if (prefs.parallelLogins > count) {
-            WorkerState.log("tip: $count at once, not ${prefs.parallelLogins}: each login at the same time needs its own proxy")
+            val routes = if (proxyCount == 0) "no proxy" else "$proxyCount proxies"
+            WorkerState.log("tip: $count at once, not ${prefs.parallelLogins}: $routes with $perProxy each. Add proxies or raise \"per proxy\"")
+        }
+        if (prefs.proxyWaitSeconds > 0) {
+            WorkerState.log("waiting ${prefs.proxyWaitSeconds}s between logins on the same proxy")
         }
 
         // Logins that never finished (the app was killed) leave their route's cookies
@@ -299,27 +309,38 @@ class WorkerService : Service(), SlotListener {
         }
     }
 
-    /** Starts waiting logins while there is a free slot and a proxy no running login uses. */
+    /**
+     * Starts waiting logins while there is a free slot and a route (a proxy, or the
+     * direct connection) that has room and is past its wait.
+     */
     private fun pumpQueue() {
         if (isStopping || replaced) return
+        mainHandler.removeCallbacks(pumpRunnable)
         val proxies = Proxies.parseList(prefs.proxies).proxies
+        // With no proxies there is one route: the direct connection.
+        val choices: List<ProxyEntry?> = proxies.ifEmpty { listOf(null) }
+        val routes = choices.map { BotCheckCookies.routeOf(it) }
+        val perProxy = prefs.loginsPerProxy
+        val waitMs = prefs.proxyWaitSeconds * 1000L
         while (jobQueue.isNotEmpty()) {
             val slot = slots.firstOrNull { s -> active.values.none { it.slot === s } } ?: break
-            val busyRoutes = active.values.map { it.route }.toSet()
-            val proxy: ProxyEntry?
-            if (proxies.isEmpty()) {
-                if (BotCheckCookies.DIRECT in busyRoutes) break
-                proxy = null
-            } else {
-                val index = Parallel.pickProxy(proxies, prefs.proxyIndex, busyRoutes)
-                if (index < 0) break
-                proxy = proxies[index]
-                prefs.proxyIndex = (index + 1) % proxies.size
+            val running = active.values.groupingBy { it.route }.eachCount()
+            val choice = Parallel.pick(
+                routes, prefs.proxyIndex, running, perProxy, lastStartByRoute, waitMs, SystemClock.elapsedRealtime()
+            )
+            if (choice.index < 0) {
+                if (choice.retryInMs > 0) {
+                    // Stay awake for the wait: a sleeping phone would not come back in time.
+                    acquireWakeLock()
+                    mainHandler.postDelayed(pumpRunnable, choice.retryInMs)
+                }
+                break
             }
-            startJob(slot, jobQueue.removeFirst(), proxy, proxies)
+            prefs.proxyIndex = (choice.index + 1) % routes.size
+            startJob(slot, jobQueue.removeFirst(), choices[choice.index], proxies)
         }
         if (active.isEmpty()) {
-            releaseWakeLock()
+            if (jobQueue.isEmpty()) releaseWakeLock()
             mainHandler.removeCallbacks(releaseSlotsRunnable)
             mainHandler.postDelayed(releaseSlotsRunnable, SLOT_IDLE_RELEASE_MS)
         }
@@ -331,6 +352,7 @@ class WorkerService : Service(), SlotListener {
         mainHandler.removeCallbacks(releaseSlotsRunnable)
         acquireWakeLock()
         val route = BotCheckCookies.routeOf(proxy)
+        lastStartByRoute[route] = SystemClock.elapsedRealtime()
         val jars = BotCheckCookies.loadJars(prefs.cookieJars)
         BotCheckCookies.prune(jars, proxies)
         val restoreCookies = jars[route] ?: emptyList()
@@ -381,7 +403,10 @@ class WorkerService : Service(), SlotListener {
      * for the route's next login; none means the route starts as a fresh visitor.
      */
     private fun finishRoute(route: String, cookies: List<Pair<String, String>>) {
-        prefs.loginsInProgress = prefs.loginsInProgress - route
+        // Another login may still be running on the same route.
+        if (active.values.none { it.route == route }) {
+            prefs.loginsInProgress = prefs.loginsInProgress - route
+        }
         val jars = BotCheckCookies.loadJars(prefs.cookieJars)
         if (cookies.isEmpty()) jars.remove(route) else jars[route] = cookies
         prefs.cookieJars = BotCheckCookies.dumpJars(jars)
@@ -437,12 +462,14 @@ class WorkerService : Service(), SlotListener {
     /** Stops every login without a result and lets the slot processes go. */
     private fun cancelAllJobs() {
         mainHandler.removeCallbacks(releaseSlotsRunnable)
-        for (running in active.values.toList()) {
+        mainHandler.removeCallbacks(pumpRunnable)
+        val stopped = active.values.toList()
+        active.clear()
+        for (running in stopped) {
             running.slot.cancel(running.job.id)
             finishRoute(running.route, emptyList())
             notificationManager.cancel(CHALLENGE_NOTIFICATION_ID + running.slot.index)
         }
-        active.clear()
         jobQueue.clear()
         slots.forEach { it.release() }
         WorkerState.updateChallengeSlots(emptyList())

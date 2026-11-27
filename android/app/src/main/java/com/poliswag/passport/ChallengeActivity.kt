@@ -102,13 +102,38 @@ open class ChallengeActivity : AppCompatActivity() {
 class ChallengeActivity1 : ChallengeActivity()
 class ChallengeActivity2 : ChallengeActivity()
 class ChallengeActivity3 : ChallengeActivity()
+class ChallengeActivity4 : ChallengeActivity()
+class ChallengeActivity5 : ChallengeActivity()
+class ChallengeActivity6 : ChallengeActivity()
+class ChallengeActivity7 : ChallengeActivity()
+class ChallengeActivity8 : ChallengeActivity()
+class ChallengeActivity9 : ChallengeActivity()
+class ChallengeActivity10 : ChallengeActivity()
+class ChallengeActivity11 : ChallengeActivity()
+class ChallengeActivity12 : ChallengeActivity()
+class ChallengeActivity13 : ChallengeActivity()
+class ChallengeActivity14 : ChallengeActivity()
+class ChallengeActivity15 : ChallengeActivity()
 
 object ChallengeScreens {
+    private val extra: List<Class<out ChallengeActivity>> = listOf(
+        ChallengeActivity1::class.java,
+        ChallengeActivity2::class.java,
+        ChallengeActivity3::class.java,
+        ChallengeActivity4::class.java,
+        ChallengeActivity5::class.java,
+        ChallengeActivity6::class.java,
+        ChallengeActivity7::class.java,
+        ChallengeActivity8::class.java,
+        ChallengeActivity9::class.java,
+        ChallengeActivity10::class.java,
+        ChallengeActivity11::class.java,
+        ChallengeActivity12::class.java,
+        ChallengeActivity13::class.java,
+        ChallengeActivity14::class.java,
+        ChallengeActivity15::class.java,
+    )
+
     /** The captcha screen that runs in the same process as slot [slot]. */
-    fun forSlot(slot: Int): Class<out ChallengeActivity> = when (slot) {
-        1 -> ChallengeActivity1::class.java
-        2 -> ChallengeActivity2::class.java
-        3 -> ChallengeActivity3::class.java
-        else -> ChallengeActivity::class.java
-    }
+    fun forSlot(slot: Int): Class<out ChallengeActivity> = extra.getOrNull(slot - 1) ?: ChallengeActivity::class.java
 }

@@ -86,14 +86,40 @@ open class SlotService : Service() {
 class SlotService1 : SlotService()
 class SlotService2 : SlotService()
 class SlotService3 : SlotService()
+class SlotService4 : SlotService()
+class SlotService5 : SlotService()
+class SlotService6 : SlotService()
+class SlotService7 : SlotService()
+class SlotService8 : SlotService()
+class SlotService9 : SlotService()
+class SlotService10 : SlotService()
+class SlotService11 : SlotService()
+class SlotService12 : SlotService()
+class SlotService13 : SlotService()
+class SlotService14 : SlotService()
+class SlotService15 : SlotService()
 
 object SlotServices {
-    fun forSlot(slot: Int): Class<out SlotService> = when (slot) {
-        1 -> SlotService1::class.java
-        2 -> SlotService2::class.java
-        3 -> SlotService3::class.java
-        else -> throw IllegalArgumentException("no process for slot $slot")
-    }
+    private val all: List<Class<out SlotService>> = listOf(
+        SlotService1::class.java,
+        SlotService2::class.java,
+        SlotService3::class.java,
+        SlotService4::class.java,
+        SlotService5::class.java,
+        SlotService6::class.java,
+        SlotService7::class.java,
+        SlotService8::class.java,
+        SlotService9::class.java,
+        SlotService10::class.java,
+        SlotService11::class.java,
+        SlotService12::class.java,
+        SlotService13::class.java,
+        SlotService14::class.java,
+        SlotService15::class.java,
+    )
+
+    fun forSlot(slot: Int): Class<out SlotService> =
+        all.getOrNull(slot - 1) ?: throw IllegalArgumentException("no process for slot $slot")
 }
 
 /** The messages between the worker and a slot process, and how they are packed. */

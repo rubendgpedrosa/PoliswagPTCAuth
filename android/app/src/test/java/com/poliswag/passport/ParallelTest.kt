@@ -4,52 +4,105 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ParallelTest {
-    private val a = ProxyEntry("http", "a.example", 8080)
-    private val b = ProxyEntry("http", "b.example", 8080)
-    private val c = ProxyEntry("socks5", "c.example", 1080)
+    private val routes = listOf("http://a:1", "http://b:1", "socks5://c:1")
+
+    private fun pick(
+        startIndex: Int = 0,
+        running: Map<String, Int> = emptyMap(),
+        perRoute: Int = 1,
+        lastStart: Map<String, Long> = emptyMap(),
+        waitMs: Long = 0,
+        now: Long = 100_000,
+        list: List<String> = routes
+    ) = Parallel.pick(list, startIndex, running, perRoute, lastStart, waitMs, now)
 
     @Test
-    fun slotsNeverExceedProxies() {
-        assertEquals(1, Parallel.slots(requested = 4, proxyCount = 0, sdkInt = 30))
-        assertEquals(1, Parallel.slots(requested = 4, proxyCount = 1, sdkInt = 30))
-        assertEquals(2, Parallel.slots(requested = 4, proxyCount = 2, sdkInt = 30))
-        assertEquals(3, Parallel.slots(requested = 3, proxyCount = 9, sdkInt = 30))
+    fun slotsFollowRoutesTimesPerRoute() {
+        assertEquals(1, Parallel.slots(requested = 4, perRoute = 1, routeCount = 0, sdkInt = 30))
+        assertEquals(1, Parallel.slots(requested = 4, perRoute = 1, routeCount = 1, sdkInt = 30))
+        assertEquals(2, Parallel.slots(requested = 4, perRoute = 1, routeCount = 2, sdkInt = 30))
+        assertEquals(3, Parallel.slots(requested = 3, perRoute = 1, routeCount = 9, sdkInt = 30))
+        // Several on one proxy, or on the device's own IP with no proxy at all.
+        assertEquals(3, Parallel.slots(requested = 4, perRoute = 3, routeCount = 1, sdkInt = 30))
+        assertEquals(2, Parallel.slots(requested = 4, perRoute = 2, routeCount = 0, sdkInt = 30))
+        assertEquals(4, Parallel.slots(requested = 4, perRoute = 2, routeCount = 2, sdkInt = 30))
     }
 
     @Test
     fun slotsAreCappedAndAtLeastOne() {
-        assertEquals(Parallel.MAX, Parallel.slots(requested = 99, proxyCount = 99, sdkInt = 34))
-        assertEquals(1, Parallel.slots(requested = 0, proxyCount = 5, sdkInt = 34))
-        assertEquals(1, Parallel.slots(requested = -3, proxyCount = 5, sdkInt = 34))
+        assertEquals(Parallel.MAX, Parallel.slots(requested = 99, perRoute = 99, routeCount = 99, sdkInt = 34))
+        assertEquals(1, Parallel.slots(requested = 0, perRoute = 0, routeCount = 5, sdkInt = 34))
+        assertEquals(1, Parallel.slots(requested = -3, perRoute = -1, routeCount = 5, sdkInt = 34))
     }
 
     @Test
     fun oldAndroidRunsOneAtATime() {
-        assertEquals(1, Parallel.slots(requested = 4, proxyCount = 9, sdkInt = 27))
-        assertEquals(4, Parallel.slots(requested = 4, proxyCount = 9, sdkInt = 28))
+        assertEquals(1, Parallel.slots(requested = 4, perRoute = 2, routeCount = 9, sdkInt = 27))
+        assertEquals(4, Parallel.slots(requested = 4, perRoute = 2, routeCount = 9, sdkInt = 28))
     }
 
     @Test
-    fun pickProxyTakesTurns() {
-        val list = listOf(a, b, c)
-        assertEquals(0, Parallel.pickProxy(list, 0, emptySet()))
-        assertEquals(1, Parallel.pickProxy(list, 1, emptySet()))
-        assertEquals(0, Parallel.pickProxy(list, 3, emptySet()))
+    fun everySlotHasItsOwnProcessClasses() {
+        val services = (1 until Parallel.MAX).map { SlotServices.forSlot(it) }
+        val screens = (1 until Parallel.MAX).map { ChallengeScreens.forSlot(it) }
+        assertEquals(Parallel.MAX - 1, services.toSet().size)
+        assertEquals(Parallel.MAX - 1, screens.toSet().size)
+        assertEquals(ChallengeActivity::class.java, ChallengeScreens.forSlot(0))
     }
 
     @Test
-    fun pickProxySkipsRoutesInUse() {
-        val list = listOf(a, b, c)
-        assertEquals(1, Parallel.pickProxy(list, 0, setOf(a.rule)))
-        assertEquals(0, Parallel.pickProxy(list, 2, setOf(c.rule)))
-        assertEquals(2, Parallel.pickProxy(list, 0, setOf(a.rule, b.rule)))
+    fun pickTakesTurns() {
+        assertEquals(0, pick(startIndex = 0).index)
+        assertEquals(1, pick(startIndex = 1).index)
+        assertEquals(0, pick(startIndex = 3).index)
     }
 
     @Test
-    fun pickProxyGivesNothingWhenAllBusyOrEmpty() {
-        assertEquals(-1, Parallel.pickProxy(listOf(a, b), 0, setOf(a.rule, b.rule)))
-        assertEquals(-1, Parallel.pickProxy(emptyList(), 0, emptySet()))
+    fun pickSkipsFullRoutes() {
+        assertEquals(1, pick(running = mapOf(routes[0] to 1)).index)
+        assertEquals(0, pick(startIndex = 2, running = mapOf(routes[2] to 1)).index)
+        assertEquals(2, pick(running = mapOf(routes[0] to 1, routes[1] to 1)).index)
+    }
+
+    @Test
+    fun pickAllowsSeveralPerRouteUpToTheLimit() {
+        assertEquals(0, pick(running = mapOf(routes[0] to 1), perRoute = 2).index)
+        assertEquals(1, pick(running = mapOf(routes[0] to 2), perRoute = 2).index)
+    }
+
+    @Test
+    fun pickSaysNothingFreeWhenAllFull() {
+        val full = routes.associateWith { 1 }
+        assertEquals(Parallel.Choice(-1, 0), pick(running = full))
+        assertEquals(Parallel.Choice(-1, 0), pick(list = emptyList()))
         // The same proxy listed twice is one route.
-        assertEquals(-1, Parallel.pickProxy(listOf(a, a), 1, setOf(a.rule)))
+        assertEquals(-1, pick(list = listOf("http://a:1", "http://a:1"), startIndex = 1, running = mapOf("http://a:1" to 1)).index)
+    }
+
+    @Test
+    fun pickWaitsBetweenLoginsOnTheSameRoute() {
+        // Route 0 started 2 s ago with a 10 s wait: skip it and take the next.
+        assertEquals(1, pick(lastStart = mapOf(routes[0] to 98_000L), waitMs = 10_000).index)
+        // Wait over: it is usable again.
+        assertEquals(0, pick(lastStart = mapOf(routes[0] to 90_000L), waitMs = 10_000).index)
+    }
+
+    @Test
+    fun pickTellsHowLongUntilARouteIsReady() {
+        val one = listOf("direct")
+        assertEquals(
+            Parallel.Choice(-1, 8_000),
+            pick(list = one, lastStart = mapOf("direct" to 98_000L), waitMs = 10_000)
+        )
+        // The soonest of the routes that have room; a full route does not count.
+        val last = mapOf(routes[0] to 99_000L, routes[1] to 95_000L, routes[2] to 99_900L)
+        assertEquals(
+            Parallel.Choice(-1, 5_000),
+            pick(lastStart = last, waitMs = 10_000)
+        )
+        assertEquals(
+            Parallel.Choice(-1, 9_000),
+            pick(lastStart = last, waitMs = 10_000, running = mapOf(routes[1] to 1))
+        )
     }
 }

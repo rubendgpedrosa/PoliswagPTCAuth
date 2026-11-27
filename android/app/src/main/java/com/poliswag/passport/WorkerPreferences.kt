@@ -34,7 +34,21 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putString(KEY_PROXIES, value.trim()).apply()
         }
 
-    /** How many logins the user wants at once (see Parallel.slots for what is used). */
+    /** How many logins may run through one proxy (or the device's own IP) at once. */
+    var loginsPerProxy: Int
+        get() = prefs.getInt(KEY_PER_PROXY, 1).coerceIn(1, Parallel.MAX)
+        set(value) {
+            prefs.edit().putInt(KEY_PER_PROXY, value.coerceIn(1, Parallel.MAX)).apply()
+        }
+
+    /** Seconds between the start of two logins through the same proxy (or own IP). */
+    var proxyWaitSeconds: Int
+        get() = prefs.getInt(KEY_PROXY_WAIT, 0).coerceIn(0, Parallel.MAX_WAIT_SECONDS)
+        set(value) {
+            prefs.edit().putInt(KEY_PROXY_WAIT, value.coerceIn(0, Parallel.MAX_WAIT_SECONDS)).apply()
+        }
+
+    /** How many logins the user wants at once in total (see Parallel.slots for what is used). */
     var parallelLogins: Int
         get() = prefs.getInt(KEY_PARALLEL, 1).coerceIn(1, Parallel.MAX)
         set(value) {
@@ -85,6 +99,8 @@ class WorkerPreferences(context: Context) {
         private const val KEY_LOGIN_IN_PROGRESS = "login_in_progress_route"
         private const val KEY_PROXY_INDEX = "proxy_index"
         private const val KEY_PARALLEL = "parallel_logins"
+        private const val KEY_PER_PROXY = "logins_per_proxy"
+        private const val KEY_PROXY_WAIT = "proxy_wait_seconds"
         private const val ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         private val random = SecureRandom()
 

@@ -31,6 +31,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tokenInput: EditText
     private lateinit var proxiesInput: EditText
     private lateinit var parallelInput: EditText
+    private lateinit var perProxyInput: EditText
+    private lateinit var proxyWaitInput: EditText
     private lateinit var overlayButton: Button
     private lateinit var workerIdText: TextView
     private lateinit var statusText: TextView
@@ -60,6 +62,8 @@ class MainActivity : AppCompatActivity() {
         tokenInput.setText(prefs.workerToken)
         proxiesInput.setText(prefs.proxies)
         parallelInput.setText(prefs.parallelLogins.toString())
+        perProxyInput.setText(prefs.loginsPerProxy.toString())
+        proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
         workerIdText.text = prefs.workerId
 
         requestNotificationsPermissionIfNeeded()
@@ -197,14 +201,11 @@ class MainActivity : AppCompatActivity() {
         proxiesInput.textSize = 13f
         helperCard.addView(proxiesInput)
 
-        helperCard.addView(Ui.label(this, "Logins at once (1 to ${Parallel.MAX}, each needs its own proxy)"))
-        parallelInput = EditText(this).apply {
-            hint = "1"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            isSingleLine = true
-        }
-        Ui.styleField(parallelInput)
-        helperCard.addView(parallelInput)
+        parallelInput = numberField("Logins at once, in total (1 to ${Parallel.MAX})", "1", helperCard)
+        perProxyInput = numberField("Logins at once per proxy or IP (1 to ${Parallel.MAX})", "1", helperCard)
+        proxyWaitInput = numberField(
+            "Wait between logins on the same proxy or IP (seconds, 0 to ${Parallel.MAX_WAIT_SECONDS})", "0", helperCard
+        )
 
         helperCard.addView(Ui.label(this, "Worker ID"))
         workerIdText = TextView(this).apply {
@@ -286,7 +287,24 @@ class MainActivity : AppCompatActivity() {
         prefs.workerToken = tokenInput.text.toString()
         prefs.proxies = proxiesInput.text.toString()
         prefs.parallelLogins = parallelInput.text.toString().trim().toIntOrNull() ?: 1
+        prefs.loginsPerProxy = perProxyInput.text.toString().trim().toIntOrNull() ?: 1
+        prefs.proxyWaitSeconds = proxyWaitInput.text.toString().trim().toIntOrNull() ?: 0
+        // Show what was kept: numbers outside the range are pulled back into it.
         parallelInput.setText(prefs.parallelLogins.toString())
+        perProxyInput.setText(prefs.loginsPerProxy.toString())
+        proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
+    }
+
+    private fun numberField(label: String, hintText: String, into: LinearLayout): EditText {
+        into.addView(Ui.label(this, label))
+        val field = EditText(this).apply {
+            hint = hintText
+            inputType = InputType.TYPE_CLASS_NUMBER
+            isSingleLine = true
+        }
+        Ui.styleField(field)
+        into.addView(field)
+        return field
     }
 
     private fun toggleWorker() {
@@ -325,6 +343,8 @@ class MainActivity : AppCompatActivity() {
         tokenInput.isEnabled = !isRunning
         proxiesInput.isEnabled = !isRunning
         parallelInput.isEnabled = !isRunning
+        perProxyInput.isEnabled = !isRunning
+        proxyWaitInput.isEnabled = !isRunning
         challengeSlots = snap.challengeSlots
         openChallengeButton.visibility = if (challengeSlots.isNotEmpty()) View.VISIBLE else View.GONE
 
