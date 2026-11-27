@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var parallelInput: EditText
     private lateinit var perProxyInput: EditText
     private lateinit var proxyWaitInput: EditText
+    private lateinit var memoryText: TextView
     private lateinit var overlayButton: Button
     private lateinit var workerIdText: TextView
     private lateinit var statusText: TextView
@@ -74,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         WorkerState.addStateListener(stateListener)
+        updateMemoryNote() // free memory changes while the app is away
         updateBatteryButton()
         updateOverlayButton()
     }
@@ -204,6 +206,20 @@ class MainActivity : AppCompatActivity() {
         parallelInput = numberField("Logins at once, in total", "1", helperCard)
         perProxyInput = numberField("Logins at once per proxy or IP", "1", helperCard)
         proxyWaitInput = numberField("Wait between logins on the same proxy or IP (seconds)", "0", helperCard)
+        memoryText = TextView(this).apply {
+            textSize = 13f
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        helperCard.addView(memoryText)
+        val refreshMemory = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = updateMemoryNote()
+        }
+        proxiesInput.addTextChangedListener(refreshMemory)
+        parallelInput.addTextChangedListener(refreshMemory)
+        perProxyInput.addTextChangedListener(refreshMemory)
 
         helperCard.addView(Ui.label(this, "Worker ID"))
         workerIdText = TextView(this).apply {
@@ -291,6 +307,25 @@ class MainActivity : AppCompatActivity() {
         parallelInput.setText(prefs.parallelLogins.toString())
         perProxyInput.setText(prefs.loginsPerProxy.toString())
         proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
+    }
+
+    /**
+     * Shows what the numbers on screen would cost in memory, and warns when that is
+     * more than the phone has free. It only warns: the choice stays the user's.
+     */
+    private fun updateMemoryNote() {
+        val proxyCount = Proxies.parseList(proxiesInput.text.toString()).proxies.size
+        val slots = Parallel.slots(
+            requested = parallelInput.text.toString().trim().toIntOrNull() ?: 1,
+            perRoute = perProxyInput.text.toString().trim().toIntOrNull() ?: 1,
+            routeCount = proxyCount,
+            sdkInt = Build.VERSION.SDK_INT
+        )
+        val memory = Parallel.memory(slots, DeviceMemory.freeMb(this))
+        val note = memory.describe()
+        memoryText.text = note ?: ""
+        memoryText.setTextColor(if (memory.tooMuch) Ui.GOLD else Ui.TEXT_MUTED)
+        memoryText.visibility = if (note != null) View.VISIBLE else View.GONE
     }
 
     private fun numberField(label: String, hintText: String, into: LinearLayout): EditText {

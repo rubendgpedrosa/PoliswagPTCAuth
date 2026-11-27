@@ -279,6 +279,8 @@ class WorkerService : Service(), SlotListener {
             val routes = if (proxyCount == 0) "no proxy" else "$proxyCount proxies"
             WorkerState.log("tip: $count at once, not ${prefs.parallelLogins}: $routes with $perProxy each. Add proxies or raise \"per proxy\"")
         }
+        val memory = Parallel.memory(count, DeviceMemory.freeMb(this))
+        if (memory.tooMuch) WorkerState.log("warning: ${memory.describe()}")
         if (prefs.proxyWaitSeconds > 0) {
             WorkerState.log("waiting ${prefs.proxyWaitSeconds}s between logins on the same proxy")
         }

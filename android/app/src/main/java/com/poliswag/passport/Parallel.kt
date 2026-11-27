@@ -36,6 +36,37 @@ object Parallel {
     }
 
     /**
+     * A rough figure for one login while it runs: the app-side process plus the
+     * browser's page process. Measured once on an emulator (about 240 MB for the
+     * first alone); real phones and pages differ, so treat it as an estimate.
+     */
+    const val MB_PER_LOGIN = 300
+
+    /** What [slots] logins at once would take, against what the phone has free now. */
+    data class Memory(val slots: Int, val neededMb: Long, val freeMb: Long) {
+        /** One login at a time is how the app always ran: nothing to warn about. */
+        val tooMuch: Boolean get() = slots > 1 && neededMb > freeMb
+
+        /** How many logins at once the free memory would hold, at least one. */
+        val fits: Int get() = (freeMb / MB_PER_LOGIN).coerceIn(1L, slots.toLong()).toInt()
+
+        /** One line for the screen and the event log; null when there is nothing to say. */
+        fun describe(): String? {
+            if (slots <= 1) return null
+            val base = "About ${gb(neededMb)} of memory for $slots logins at once; ${gb(freeMb)} free now."
+            if (!tooMuch) return base
+            return "$base That is more than the phone has: Android may stop some logins, or other apps. " +
+                "About $fits would fit."
+        }
+
+        private fun gb(mb: Long): String =
+            if (mb < 1024) "$mb MB" else "${mb / 1024}.${(mb % 1024) * 10 / 1024} GB"
+    }
+
+    fun memory(slots: Int, freeMb: Long): Memory =
+        Memory(slots, slots.toLong() * MB_PER_LOGIN, freeMb.coerceAtLeast(0))
+
+    /**
      * What to do with the next waiting login.
      * [index] >= 0: start it now on that route. Otherwise [retryInMs] > 0 means a
      * route comes free of its wait after that long, and 0 means every route is full

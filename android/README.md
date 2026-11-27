@@ -137,10 +137,15 @@ Good to know:
 - The app never runs more than the proxies can take (proxies times "per proxy"). The
   event log says so when the total you asked for is higher.
 - The app sets no limit of its own; the phone's memory does. Each login running at
-  the same time is a whole browser in a process of its own: count on roughly 250 MB
+  the same time is a whole browser in a process of its own: count on roughly 300 MB
   for each while it runs. Ask for more than the phone can hold and Android kills
   some of them. On a phone that is also running a game, start with 2. The extra ones
   are let go a minute after the last login ends.
+- **Memory warning.** Under the settings the app shows what your numbers would take
+  (it counts 300 MB for each login at once) next to what the phone has free right
+  now. When that is more than is free, the line turns yellow and says how many would
+  fit, and the same warning goes in the event log when you tap **Start**. It is only
+  a warning and a rough estimate: the app still does what you set.
 - 100 is the length of the list of processes the app ships with, which Android needs
   ahead of time. To build with more, change `MAX` in `Parallel.kt` and run
   `python3 android/tools/gen_slots.py`.

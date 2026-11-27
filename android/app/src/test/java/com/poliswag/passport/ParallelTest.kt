@@ -116,4 +116,29 @@ class ParallelTest {
             pick(lastStart = last, waitMs = 10_000, running = mapOf(routes[1] to 1))
         )
     }
+
+    @Test
+    fun memoryWarnsOnlyWhenSeveralLoginsNeedMoreThanIsFree() {
+        assertEquals(false, Parallel.memory(slots = 2, freeMb = 2000).tooMuch)
+        assertEquals(true, Parallel.memory(slots = 4, freeMb = 600).tooMuch)
+        assertEquals(2, Parallel.memory(slots = 4, freeMb = 600).fits)
+        // One at a time is how the app always ran: never a warning, whatever is free.
+        assertEquals(false, Parallel.memory(slots = 1, freeMb = 0).tooMuch)
+        assertEquals(null, Parallel.memory(slots = 1, freeMb = 0).describe())
+        // Even with nothing free, "would fit" never says zero.
+        assertEquals(1, Parallel.memory(slots = 8, freeMb = -50).fits)
+    }
+
+    @Test
+    fun memoryNoteGivesTheNumbers() {
+        assertEquals(
+            "About 600 MB of memory for 2 logins at once; 1.9 GB free now.",
+            Parallel.memory(slots = 2, freeMb = 2000).describe()
+        )
+        assertEquals(
+            "About 29.2 GB of memory for 100 logins at once; 640 MB free now. That is more than the " +
+                "phone has: Android may stop some logins, or other apps. About 2 would fit.",
+            Parallel.memory(slots = 100, freeMb = 640).describe()
+        )
+    }
 }
