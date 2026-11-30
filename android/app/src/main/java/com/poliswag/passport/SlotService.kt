@@ -17,17 +17,11 @@ import android.os.Messenger
 open class SlotService : Service() {
     private val incoming = Messenger(Handler(Looper.getMainLooper()) { msg -> handle(msg); true })
     private var runner: WebViewJobRunner? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
 
-    /**
-     * Ends this process, and with it the browser it holds. A short delay first: a
-     * login that arrives in that time cancels the exit instead of losing the race.
-     */
-    private val exitRunnable = Runnable {
-        if (runner == null) android.os.Process.killProcess(android.os.Process.myPid())
+    override fun onBind(intent: Intent?): IBinder {
+        current = this
+        return incoming.binder
     }
-
-    override fun onBind(intent: Intent?): IBinder = incoming.binder
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopRunner()
@@ -36,13 +30,14 @@ open class SlotService : Service() {
 
     override fun onDestroy() {
         stopRunner()
+        if (current === this) current = null
         super.onDestroy()
     }
 
     private fun handle(msg: Message) {
         if (msg.what == SlotMessages.EXIT) {
-            mainHandler.removeCallbacks(exitRunnable)
-            mainHandler.postDelayed(exitRunnable, EXIT_DELAY_MS)
+            exitHandler.removeCallbacks(exitRunnable)
+            exitHandler.postDelayed(exitRunnable, EXIT_DELAY_MS)
             return
         }
         val data = msg.data ?: return
@@ -55,7 +50,8 @@ open class SlotService : Service() {
     }
 
     private fun start(data: Bundle, replyTo: Messenger) {
-        mainHandler.removeCallbacks(exitRunnable)
+        current = this
+        exitHandler.removeCallbacks(exitRunnable)
         stopRunner()
         val job = SlotMessages.jobFrom(data)
         fun reply(what: Int, fill: Bundle.() -> Unit) {
@@ -95,6 +91,23 @@ open class SlotService : Service() {
         val r = runner ?: return
         runner = null
         r.cancel()
+    }
+
+    private companion object {
+        /** The service instance bound in this process now, if any. Main thread only. */
+        var current: SlotService? = null
+
+        /**
+         * Ends this process, and with it the browser it holds. A short delay first: a
+         * login that arrives in that time cancels the exit instead of losing the race.
+         * It lives here, not on the instance, because the worker unbinds right after
+         * asking for the exit, and a login that comes in a new binding must still be
+         * able to cancel it.
+         */
+        val exitHandler = Handler(Looper.getMainLooper())
+        val exitRunnable = Runnable {
+            if (current?.runner == null) android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 }
 
