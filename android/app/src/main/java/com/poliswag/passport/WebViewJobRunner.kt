@@ -38,7 +38,9 @@ data class JobResult(
     val lastState: String?,
     val cookies: List<Pair<String, String>>,
     /** Memory of the process that ran the login, at its end, in MB. 0 when not measured. */
-    val memoryMb: Int = 0
+    val memoryMb: Int = 0,
+    /** The proxy (or the phone's own connection) failed, not the login: rest that route. */
+    val routeFailed: Boolean = false
 )
 
 class WebViewJobRunner(
@@ -256,7 +258,7 @@ class WebViewJobRunner(
                 }
                 handler.cancel()
                 if (p != null && host.equals(p.host, ignoreCase = true)) {
-                    finishWithResult(Protocol.STATUS_ERROR, null, "proxy ${p.label} refused the username/password")
+                    finishWithResult(Protocol.STATUS_ERROR, null, "proxy ${p.label} refused the username/password", routeFailed = true)
                 }
             }
 
@@ -271,7 +273,8 @@ class WebViewJobRunner(
                 finishWithResult(
                     Protocol.STATUS_ERROR,
                     null,
-                    "page load error (${error.errorCode}: ${error.description})"
+                    "page load error (${error.errorCode}: ${error.description})",
+                    routeFailed = true
                 )
             }
 
@@ -403,7 +406,7 @@ class WebViewJobRunner(
         }
     }
 
-    private fun finishWithResult(status: String, loginCode: String?, reason: String?) {
+    private fun finishWithResult(status: String, loginCode: String?, reason: String?, routeFailed: Boolean = false) {
         mainHandler.post {
             if (finished) return@post
             finished = true
@@ -411,7 +414,7 @@ class WebViewJobRunner(
             val cookies = botCheckCookiesAfter(status)
             val memoryMb = processMemoryMb() // while the page is still loaded
             cleanupWebView()
-            onResult(JobResult(job.id, status, loginCode, reason, finalState, cookies, memoryMb))
+            onResult(JobResult(job.id, status, loginCode, reason, finalState, cookies, memoryMb, routeFailed))
         }
     }
 

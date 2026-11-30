@@ -54,6 +54,9 @@ class WorkerService : Service(), SlotListener {
     /** When the last login through each route started (SystemClock.elapsedRealtime). */
     private val lastStartByRoute = HashMap<String, Long>()
 
+    /** Routes resting after a failure, until this time (elapsedRealtime). */
+    private val coolUntilByRoute = HashMap<String, Long>()
+
     private val reconnectRunnable = Runnable { connectWebSocket() }
     private val pumpRunnable = Runnable { pumpQueue() }
     private val releaseSlotsRunnable = Runnable {
@@ -289,6 +292,7 @@ class WorkerService : Service(), SlotListener {
         if (prefs.proxyWaitSeconds > 0) {
             WorkerState.log("waiting ${prefs.proxyWaitSeconds}s between logins on the same proxy")
         }
+        coolUntilByRoute.clear()
 
         // Logins that never finished (the app was killed) leave their route's cookies
         // in an unknown state: drop them.
@@ -329,11 +333,21 @@ class WorkerService : Service(), SlotListener {
         val routes = choices.map { BotCheckCookies.routeOf(it) }
         val perProxy = prefs.loginsPerProxy
         val waitMs = prefs.proxyWaitSeconds * 1000L
+        // With every route resting, a waiting login would sit for up to the whole rest,
+        // long past the caller's patience. Answer at once so it can try again later.
+        if (Parallel.allResting(routes, coolUntilByRoute, SystemClock.elapsedRealtime())) {
+            while (jobQueue.isNotEmpty()) {
+                val job = jobQueue.removeFirst()
+                sendResultPayload(Protocol.serializeResult(job.id, Protocol.STATUS_ERROR))
+                WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} -> ERROR (every proxy is resting after a failure)")
+            }
+        }
         while (jobQueue.isNotEmpty()) {
             val slot = slots.firstOrNull { s -> active.values.none { it.slot === s } } ?: break
             val running = active.values.groupingBy { it.route }.eachCount()
             val choice = Parallel.pick(
-                routes, prefs.proxyIndex, running, perProxy, lastStartByRoute, waitMs, SystemClock.elapsedRealtime()
+                routes, prefs.proxyIndex, running, perProxy, lastStartByRoute, waitMs,
+                SystemClock.elapsedRealtime(), coolUntilByRoute
             )
             if (choice.index < 0) {
                 if (choice.retryInMs > 0) {
@@ -388,6 +402,7 @@ class WorkerService : Service(), SlotListener {
         val finished = active.remove(result.jobId) ?: return
         prefs.addLoginMemorySample(result.memoryMb)
         finishRoute(finished.route, result.cookies)
+        noteRouteOutcome(finished.route, result)
         clearChallenge(finished)
 
         val payload = Protocol.serializeResult(
@@ -405,6 +420,28 @@ class WorkerService : Service(), SlotListener {
         val used = if (result.memoryMb > 0) ", ${result.memoryMb} MB" else ""
         WorkerState.log("job ${Protocol.shortId(result.jobId)} ${finished.job.username} -> ${result.status} in ${formatElapsed(finished.startedAt)}$why$used")
         pumpQueue()
+    }
+
+    /**
+     * Rests a route whose proxy (or connection) failed; a login that got through it
+     * ends any rest.
+     */
+    private fun noteRouteOutcome(route: String, result: JobResult) {
+        if (result.routeFailed) {
+            val minutes = prefs.proxyCooldownMinutes
+            if (minutes <= 0) return
+            coolUntilByRoute[route] = SystemClock.elapsedRealtime() + minutes * 60_000L
+            WorkerState.log("${routeLabel(route)} failed; resting it for $minutes min")
+        } else if (result.status == Protocol.STATUS_SUCCESS && coolUntilByRoute.remove(route) != null) {
+            WorkerState.log("${routeLabel(route)} works again")
+        }
+    }
+
+    /** How the log names a route: the proxy's label, never its password. */
+    private fun routeLabel(route: String): String {
+        if (route == BotCheckCookies.routeOf(null)) return "the phone's own connection"
+        val proxy = Proxies.parseList(prefs.proxies).proxies.firstOrNull { BotCheckCookies.routeOf(it) == route }
+        return "proxy ${proxy?.label ?: "?"}"
     }
 
     /**

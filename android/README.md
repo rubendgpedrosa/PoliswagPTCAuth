@@ -119,14 +119,23 @@ socks5://host:port
 
 ## Several logins at once
 
-The app can run logins side by side. Three settings decide how, and all three keep
+The app can run logins side by side. These settings decide how. The first two keep
 the old behaviour until you change them:
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
 | Logins at once, in total | 1 to 100 | 1 | The most logins the phone runs at the same time. |
 | Logins at once per proxy or IP | 1 to 100 | 1 | How many of those may go through the same proxy. Without proxies, through the phone's own IP. |
-| Wait between logins on the same proxy or IP | 0 to 86400 s | 0 | The shortest time between the start of one login and the start of the next through the same proxy. |
+| Wait between logins on the same proxy or IP | 0 to 86400 s | 20 | The shortest time between the start of one login and the start of the next through the same proxy. |
+| Rest a proxy or IP after it fails | 0 to 1440 min | 10 | How long a proxy (or the phone's own connection) gets no logins after it failed to carry one. 0 turns it off. |
+
+**Resting a failed proxy or IP.** A proxy fails when the login page cannot load
+through it (it is down, times out, or refuses its username/password). A login that
+PTC itself refuses does not count. The failed proxy rests for the set time while the
+others take its turns, and the log says when it rests and when it works again. If
+every proxy is resting, new logins are answered with an error at once, so Dragonite
+retries later, instead of waiting in line until a proxy comes back. Rests are forgotten
+when the worker stops.
 
 Examples:
 

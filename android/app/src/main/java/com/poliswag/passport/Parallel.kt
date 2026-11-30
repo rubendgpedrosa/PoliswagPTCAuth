@@ -18,8 +18,17 @@ object Parallel {
      */
     const val MAX = 100
 
+    /** The wait between two logins on one route, unless set: a little pause per proxy. */
+    const val DEFAULT_WAIT_SECONDS = 20
+
     /** The longest wait between two logins on one route that can be set: a day. */
     const val MAX_WAIT_SECONDS = 86_400
+
+    /** How long a proxy (or the phone's own IP) rests after it failed, unless set. */
+    const val DEFAULT_COOLDOWN_MINUTES = 10
+
+    /** The longest rest that can be set: a day. */
+    const val MAX_COOLDOWN_MINUTES = 1_440
 
     /** Separate WebView data per process needs Android 9. */
     private const val MIN_SDK = 28
@@ -95,8 +104,9 @@ object Parallel {
     /**
      * Picks the route for the next login: the next in turn from [startIndex] that
      * runs fewer than [perRoute] logins and whose last login started at least
-     * [waitMs] ago. [routes] names each route (see BotCheckCookies.routeOf); the
-     * same route listed twice is counted as one.
+     * [waitMs] ago, and that is not resting after a failure ([coolUntil], same clock
+     * as [now]). [routes] names each route (see BotCheckCookies.routeOf); the same
+     * route listed twice is counted as one.
      */
     fun pick(
         routes: List<String>,
@@ -105,7 +115,8 @@ object Parallel {
         perRoute: Int,
         lastStart: Map<String, Long>,
         waitMs: Long,
-        now: Long
+        now: Long,
+        coolUntil: Map<String, Long> = emptyMap()
     ): Choice {
         if (routes.isEmpty()) return Choice(-1, 0)
         val start = ((startIndex % routes.size) + routes.size) % routes.size
@@ -115,10 +126,16 @@ object Parallel {
             val route = routes[index]
             if ((running[route] ?: 0) >= perRoute.coerceAtLeast(1)) continue
             val last = lastStart[route]
-            val remaining = if (last == null) 0 else last + waitMs - now
+            val waited = if (last == null) 0 else last + waitMs - now
+            val resting = (coolUntil[route] ?: now) - now
+            val remaining = maxOf(waited, resting)
             if (remaining <= 0) return Choice(index, 0)
             soonest = minOf(soonest, remaining)
         }
         return Choice(-1, if (soonest == Long.MAX_VALUE) 0 else soonest)
     }
+
+    /** True when every route is resting after a failure at [now]. */
+    fun allResting(routes: List<String>, coolUntil: Map<String, Long>, now: Long): Boolean =
+        routes.isNotEmpty() && routes.all { (coolUntil[it] ?: 0L) > now }
 }

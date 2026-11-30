@@ -13,8 +13,9 @@ class ParallelTest {
         lastStart: Map<String, Long> = emptyMap(),
         waitMs: Long = 0,
         now: Long = 100_000,
-        list: List<String> = routes
-    ) = Parallel.pick(list, startIndex, running, perRoute, lastStart, waitMs, now)
+        list: List<String> = routes,
+        coolUntil: Map<String, Long> = emptyMap()
+    ) = Parallel.pick(list, startIndex, running, perRoute, lastStart, waitMs, now, coolUntil)
 
     @Test
     fun slotsFollowRoutesTimesPerRoute() {
@@ -156,5 +157,31 @@ class ParallelTest {
                 "stop some logins, or other apps.",
             Parallel.memory(slots = 100, freeMb = 640).describe()
         )
+    }
+
+    @Test
+    fun restingRouteIsSkippedUntilItsRestEnds() {
+        val resting = mapOf("http://a:1" to 160_000L)
+        assertEquals(1, pick(startIndex = 0, coolUntil = resting).index)
+        // Its rest over, it takes its turn again.
+        assertEquals(0, pick(startIndex = 0, coolUntil = resting, now = 160_000).index)
+    }
+
+    @Test
+    fun allRestingWaitsForTheFirstToComeBack() {
+        val resting = mapOf("http://a:1" to 400_000L, "http://b:1" to 130_000L, "socks5://c:1" to 900_000L)
+        assertEquals(Parallel.Choice(-1, 30_000), pick(coolUntil = resting))
+        assertEquals(true, Parallel.allResting(routes, resting, 100_000))
+        assertEquals(false, Parallel.allResting(routes, resting, 130_000))
+        assertEquals(false, Parallel.allResting(routes, mapOf("http://a:1" to 400_000L), 100_000))
+        assertEquals(false, Parallel.allResting(emptyList(), resting, 100_000))
+    }
+
+    @Test
+    fun restOutlastsTheWaitBetweenLogins() {
+        val list = listOf("http://a:1")
+        val choice = pick(list = list, lastStart = mapOf("http://a:1" to 95_000L), waitMs = 10_000,
+            coolUntil = mapOf("http://a:1" to 200_000L))
+        assertEquals(Parallel.Choice(-1, 100_000), choice)
     }
 }

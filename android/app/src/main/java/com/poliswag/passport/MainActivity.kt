@@ -33,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var parallelInput: EditText
     private lateinit var perProxyInput: EditText
     private lateinit var proxyWaitInput: EditText
+    private lateinit var proxyCooldownInput: EditText
     private lateinit var memoryText: TextView
     private lateinit var updateText: TextView
     private lateinit var overlayButton: Button
@@ -66,6 +67,7 @@ class MainActivity : AppCompatActivity() {
         parallelInput.setText(prefs.parallelLogins.toString())
         perProxyInput.setText(prefs.loginsPerProxy.toString())
         proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
+        proxyCooldownInput.setText(prefs.proxyCooldownMinutes.toString())
         workerIdText.text = prefs.workerId
 
         requestNotificationsPermissionIfNeeded()
@@ -223,7 +225,16 @@ class MainActivity : AppCompatActivity() {
 
         parallelInput = numberField("Logins at once, in total", "1", helperCard)
         perProxyInput = numberField("Logins at once per proxy or IP", "1", helperCard)
-        proxyWaitInput = numberField("Wait between logins on the same proxy or IP (seconds)", "0", helperCard)
+        proxyWaitInput = numberField(
+            "Wait between logins on the same proxy or IP (seconds)",
+            Parallel.DEFAULT_WAIT_SECONDS.toString(),
+            helperCard
+        )
+        proxyCooldownInput = numberField(
+            "Rest a proxy or IP after it fails (minutes, 0 = off)",
+            Parallel.DEFAULT_COOLDOWN_MINUTES.toString(),
+            helperCard
+        )
         memoryText = TextView(this).apply {
             textSize = 13f
             visibility = View.GONE
@@ -320,11 +331,15 @@ class MainActivity : AppCompatActivity() {
         prefs.proxies = proxiesInput.text.toString()
         prefs.parallelLogins = parallelInput.text.toString().trim().toIntOrNull() ?: 1
         prefs.loginsPerProxy = perProxyInput.text.toString().trim().toIntOrNull() ?: 1
-        prefs.proxyWaitSeconds = proxyWaitInput.text.toString().trim().toIntOrNull() ?: 0
+        prefs.proxyWaitSeconds = proxyWaitInput.text.toString().trim().toIntOrNull()
+            ?: Parallel.DEFAULT_WAIT_SECONDS
+        prefs.proxyCooldownMinutes = proxyCooldownInput.text.toString().trim().toIntOrNull()
+            ?: Parallel.DEFAULT_COOLDOWN_MINUTES
         // Show what was kept: numbers outside the range are pulled back into it.
         parallelInput.setText(prefs.parallelLogins.toString())
         perProxyInput.setText(prefs.loginsPerProxy.toString())
         proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
+        proxyCooldownInput.setText(prefs.proxyCooldownMinutes.toString())
     }
 
     private fun installedVersion(): String = try {
@@ -401,6 +416,7 @@ class MainActivity : AppCompatActivity() {
         parallelInput.isEnabled = !isRunning
         perProxyInput.isEnabled = !isRunning
         proxyWaitInput.isEnabled = !isRunning
+        proxyCooldownInput.isEnabled = !isRunning
         challengeSlots = snap.challengeSlots
         val installed = installedVersion()
         if (Versions.newer(snap.latestVersion, installed)) {
