@@ -35,6 +35,22 @@ test('classifyPage detects a visible human verification challenge', () => {
   assert.strictEqual(classifyPage('<html></html>', 'Please verify you are a human'), 'challenge');
 });
 
+test('classifyPage detects the "Pardon Our Interruption" block page', () => {
+  const text = 'Pardon Our Interruption. As you were browsing something about your browser made us think you were a bot.';
+  assert.strictEqual(classifyPage('<html></html>', text), 'challenge');
+});
+
+test('classifyPage detects the other live Imperva block wordings', () => {
+  assert.strictEqual(classifyPage('<html></html>', 'Request unsuccessful. Incapsula incident ID: 123'), 'challenge');
+  assert.strictEqual(classifyPage('<html></html>', 'Your browsing activity seemed unusual.'), 'challenge');
+  assert.strictEqual(classifyPage('<html></html>', 'We apologize for the interruption'), 'challenge');
+});
+
+test('classifyPage does not call a person for a hard block', () => {
+  assert.strictEqual(classifyPage('<html></html>', 'Access denied. Error 15'), 'unknown');
+  assert.strictEqual(classifyPage('<html></html>', 'You have been blocked'), 'unknown');
+});
+
 test('classifyPage does not flag normal pages that reference Incapsula resources', () => {
   const html = '<input name="email"><input name="password" type="password"><script src="/_Incapsula_Resource"></script>';
   assert.strictEqual(classifyPage(html, 'Username Password'), 'login');

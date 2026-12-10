@@ -15,17 +15,27 @@
     return code;
   }
 
+  // Wording of a bot-check page that a person can solve. Several wordings carry none of
+  // the others. A hard block ("Error 15", "Access denied") is not here: nobody can solve
+  // it, so it stays unknown and the login times out without calling a person.
+  const CHALLENGE_MARKERS = [
+    'pardon our interruption',
+    'request unsuccessful',
+    'incapsula incident',
+    'incident id',
+    'please verify you are a human',
+    'checking your browser',
+    'browsing activity seemed unusual',
+    'bot protection',
+    'we apologize for the interruption',
+  ];
+
   function classifyPage(html, visibleText) {
     const h = typeof html === 'string' ? html : '';
     const low = h.toLowerCase();
     const text = typeof visibleText === 'string' ? visibleText.toLowerCase() : low;
     if (extractLoginCode(h)) return 'success';
-    if (
-      text.includes('request unsuccessful. incapsula') ||
-      text.includes('incapsula incident id') ||
-      text.includes('please verify you are a human') ||
-      text.includes('checking your browser')
-    ) return 'challenge';
+    if (CHALLENGE_MARKERS.some((marker) => text.includes(marker))) return 'challenge';
     if (text.includes('your username or password is incorrect')) return 'invalid';
     if (text.includes('your account has been disabled')) return 'invalid';
     if (text.includes('unable to log you in to this account')) return 'banned';

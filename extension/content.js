@@ -70,12 +70,24 @@ function submitLogin(form) {
   return false;
 }
 
-function fillAndSubmitLogin() {
+// A random pause between two interactive steps. The bot check times the gap between
+// actions, so filling both fields and clicking submit in one tick reads as a script.
+function humanDelay(minMs, maxMs) {
+  return new Promise((resolve) => setTimeout(resolve, minMs + Math.random() * (maxMs - minMs)));
+}
+
+async function fillAndSubmitLogin() {
   const email = document.querySelector('input[name="email"], input[type="email"]');
   const password = document.querySelector('input[name="password"], input[type="password"]');
   if (!email || !password || !credentials) return false;
+  email.focus();
+  await humanDelay(150, 500);
   setNativeValue(email, credentials.username);
+  await humanDelay(300, 900);
+  password.focus();
+  await humanDelay(150, 500);
   setNativeValue(password, credentials.password);
+  await humanDelay(500, 1500);
   const form = password.closest('form') || email.closest('form');
   return submitLogin(form);
 }
@@ -140,13 +152,17 @@ async function evaluate() {
         }
         return; // keep observing; the human solves it and the DOM changes
       case 'login':
-        if (!loginSubmitted && fillAndSubmitLogin()) {
+        if (!loginSubmitted) {
           loginSubmitted = true;
+          // If the form was not ready (or the submit button disabled), allow a retry
+          // on the next mutation.
+          void fillAndSubmitLogin().then((ok) => { if (!ok) loginSubmitted = false; }, () => { loginSubmitted = false; });
         }
         return;
       case 'consent':
-        if (!consentClicked && clickConsent()) {
+        if (!consentClicked) {
           consentClicked = true;
+          void humanDelay(400, 1200).then(() => { if (!clickConsent()) consentClicked = false; }).catch(() => { consentClicked = false; });
         }
         return;
       default:
