@@ -30,8 +30,9 @@ You need:
 
 The debug APK is in `android/app/build/outputs/apk/debug/`.
 
-The Android build copies `extension/lib/pageLogic.js` into the app. Thus the
-browser extension and the Android app read the login page with the same code.
+The Android build copies `extension/lib/*.js` into the app. Thus the
+browser extension and the Android app run the same page logic and input
+simulation code.
 
 Git ignores the generated files: the binary, `dist/`, local cert and key files, and
 `server/.env`. Do not commit them.

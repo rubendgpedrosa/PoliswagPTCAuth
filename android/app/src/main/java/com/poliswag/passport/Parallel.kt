@@ -83,7 +83,7 @@ object Parallel {
     /**
      * The route for the next login: the next in turn from [startIndex] that is not
      * resting after a failure ([coolUntil], same clock as [now]), or -1 when every
-     * route rests. [routes] names each route (see BotCheckCookies.routeOf).
+     * route rests. [routes] names each route (see Proxies.routeOf).
      */
     fun pick(routes: List<String>, startIndex: Int, now: Long, coolUntil: Map<String, Long> = emptyMap()): Int {
         if (routes.isEmpty()) return -1

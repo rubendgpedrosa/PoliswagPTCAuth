@@ -1,7 +1,8 @@
 'use strict';
 
-// pageLogic is loaded as a classic script before this file (see manifest content_scripts).
+// pageLogic and inputSim are loaded as classic scripts before this file (see manifest).
 const { classifyPage, extractLoginCode } = self.pageLogic;
+const sim = self.inputSim;
 
 let credentials = null;
 let credentialsPromise = null;
@@ -12,6 +13,15 @@ let challengeReported = false;
 let lastReportedState = null;
 let evaluateRunning = false;
 let evaluatePending = false;
+// Fails the job when the page stays unrecognized: a block page with new wording
+// must not hang until the server timeout.
+const stuck = self.pageLogic.createStuckDetector(() => {
+  if (done) return;
+  done = true;
+  observer.disconnect();
+  stuck.cancel();
+  chrome.runtime.sendMessage({ type: 'result', status: 'ERROR' });
+}, 25000);
 
 function getCredentials() {
   if (!credentialsPromise) {
@@ -33,69 +43,16 @@ function getCredentials() {
   return credentialsPromise;
 }
 
-// React-friendly value setter so the page registers the input.
-function setNativeValue(el, value) {
-  const proto = Object.getPrototypeOf(el);
-  const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
-  const setter = descriptor && descriptor.set;
-  if (setter) setter.call(el, value); else el.value = value;
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-}
-
-function isDisabled(el) {
-  return !!(el && (el.disabled || el.getAttribute('aria-disabled') === 'true'));
-}
-
-function findSubmit(root) {
-  const scope = root || document;
-  return scope.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
-}
-
-function submitLogin(form) {
-  const btn = findSubmit(form) || findSubmit(document);
-  if (btn) {
-    if (isDisabled(btn)) return false;
-    btn.click();
-    return true;
-  }
-  if (form && typeof form.requestSubmit === 'function') {
-    form.requestSubmit();
-    return true;
-  }
-  if (form) {
-    form.submit();
-    return true;
-  }
-  return false;
-}
-
-// A random pause between two interactive steps. The bot check times the gap between
-// actions, so filling both fields and clicking submit in one tick reads as a script.
-function humanDelay(minMs, maxMs) {
-  return new Promise((resolve) => setTimeout(resolve, minMs + Math.random() * (maxMs - minMs)));
-}
-
+// Typing and tapping live in lib/inputSim.js (shared with the Android app): every
+// field is typed character by character and every button gets a full
+// pointer/touch/mouse sequence with human-like pauses.
 async function fillAndSubmitLogin() {
-  const email = document.querySelector('input[name="email"], input[type="email"]');
-  const password = document.querySelector('input[name="password"], input[type="password"]');
-  if (!email || !password || !credentials) return false;
-  email.focus();
-  await humanDelay(150, 500);
-  setNativeValue(email, credentials.username);
-  await humanDelay(300, 900);
-  password.focus();
-  await humanDelay(150, 500);
-  setNativeValue(password, credentials.password);
-  await humanDelay(500, 1500);
-  const form = password.closest('form') || email.closest('form');
-  return submitLogin(form);
+  if (!credentials) return false;
+  return sim.fillLoginForm(document, credentials.username, credentials.password);
 }
 
-function clickConsent() {
-  const allow = document.querySelector('[name="allow_submit"], button[type="submit"], input[type="submit"]');
-  if (allow) { allow.click(); return true; }
-  return false;
+async function clickConsent() {
+  return sim.clickConsent(document);
 }
 
 async function evaluate() {
@@ -110,6 +67,7 @@ async function evaluate() {
       credentials = await getCredentials();
       if (!credentials) {
         done = true;
+        stuck.cancel();
         observer.disconnect();
         return;
       }
@@ -119,6 +77,7 @@ async function evaluate() {
     const html = document.documentElement.outerHTML;
     const visibleText = document.body ? document.body.innerText : '';
     const state = classifyPage(html, visibleText);
+    stuck.note(state);
     if (state !== 'challenge') challengeReported = false;
 
     // Report each page-state change to the control tab so a stalled/looping login is
@@ -131,17 +90,20 @@ async function evaluate() {
     switch (state) {
       case 'success': {
         done = true;
+        stuck.cancel();
         observer.disconnect();
         chrome.runtime.sendMessage({ type: 'result', status: 'SUCCESS', login_code: extractLoginCode(html) });
         return;
       }
       case 'invalid':
         done = true;
+        stuck.cancel();
         observer.disconnect();
         chrome.runtime.sendMessage({ type: 'result', status: 'INVALID' });
         return;
       case 'banned':
         done = true;
+        stuck.cancel();
         observer.disconnect();
         chrome.runtime.sendMessage({ type: 'result', status: 'BANNED' });
         return;
@@ -162,7 +124,7 @@ async function evaluate() {
       case 'consent':
         if (!consentClicked) {
           consentClicked = true;
-          void humanDelay(400, 1200).then(() => { if (!clickConsent()) consentClicked = false; }).catch(() => { consentClicked = false; });
+          void sim.humanDelay(400, 1200).then(() => sim.clickConsent(document)).then((ok) => { if (!ok) consentClicked = false; }, () => { consentClicked = false; });
         }
         return;
       default:

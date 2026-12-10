@@ -135,6 +135,7 @@ object WorkerState {
     }
 
     fun log(message: String) {
+        android.util.Log.i("PoliswagPassport", message)
         val snap = synchronized(lock) {
             val ts = timeFormat.format(Date())
             logEntries.addFirst("$ts  $message")

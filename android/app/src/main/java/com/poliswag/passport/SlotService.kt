@@ -11,8 +11,9 @@ import android.os.Messenger
 
 /**
  * Runs logins for one extra slot. Each subclass is declared in the manifest with its
- * own process, so its WebView has a proxy and cookies of its own. It takes orders
- * from the worker (RemoteSlot) and reports back; it never reads or writes settings.
+ * own process, so its WebView has a proxy and browser profile of its own. It takes
+ * orders from the worker (RemoteSlot) and reports back; it never reads or writes
+ * settings.
  */
 open class SlotService : Service() {
     private val incoming = Messenger(Handler(Looper.getMainLooper()) { msg -> handle(msg); true })
@@ -70,7 +71,6 @@ open class SlotService : Service() {
             context = this,
             job = job,
             proxy = SlotMessages.proxyFrom(data),
-            restoreCookies = SlotMessages.cookiesFrom(data),
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 reply(SlotMessages.RESULT) { SlotMessages.putResult(this, result) }
@@ -144,8 +144,6 @@ object SlotMessages {
     private const val KEY_PROXY_PORT = "proxy_port"
     private const val KEY_PROXY_USER = "proxy_user"
     private const val KEY_PROXY_PASS = "proxy_pass"
-    private const val KEY_COOKIE_NAMES = "cookie_names"
-    private const val KEY_COOKIE_VALUES = "cookie_values"
     private const val KEY_STATUS = "status"
     private const val KEY_LOGIN_CODE = "login_code"
     private const val KEY_REASON = "reason"
@@ -153,7 +151,7 @@ object SlotMessages {
     private const val KEY_MEMORY_MB = "memory_mb"
     private const val KEY_ROUTE_FAILED = "route_failed"
 
-    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?, cookies: List<Pair<String, String>>) = Bundle().apply {
+    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?) = Bundle().apply {
         putString(KEY_JOB_ID, job.id)
         putString(KEY_USERNAME, job.username)
         putString(KEY_PASSWORD, job.password)
@@ -166,7 +164,6 @@ object SlotMessages {
             putString(KEY_PROXY_USER, proxy.username)
             putString(KEY_PROXY_PASS, proxy.password)
         }
-        putCookies(this, cookies)
     }
 
     fun cancelBundle(jobId: String) = Bundle().apply { putString(KEY_JOB_ID, jobId) }
@@ -189,13 +186,6 @@ object SlotMessages {
         )
     }
 
-    fun cookiesFrom(data: Bundle): List<Pair<String, String>> {
-        val names = data.getStringArray(KEY_COOKIE_NAMES) ?: return emptyList()
-        val values = data.getStringArray(KEY_COOKIE_VALUES) ?: return emptyList()
-        if (names.size != values.size) return emptyList()
-        return names.zip(values)
-    }
-
     fun putResult(data: Bundle, result: JobResult) {
         data.putString(KEY_STATUS, result.status)
         data.putString(KEY_LOGIN_CODE, result.loginCode)
@@ -203,7 +193,6 @@ object SlotMessages {
         data.putString(KEY_LAST_STATE, result.lastState)
         data.putInt(KEY_MEMORY_MB, result.memoryMb)
         data.putBoolean(KEY_ROUTE_FAILED, result.routeFailed)
-        putCookies(data, result.cookies)
     }
 
     fun resultFrom(data: Bundle) = JobResult(
@@ -212,13 +201,7 @@ object SlotMessages {
         loginCode = data.getString(KEY_LOGIN_CODE),
         reason = data.getString(KEY_REASON),
         lastState = data.getString(KEY_LAST_STATE),
-        cookies = cookiesFrom(data),
         memoryMb = data.getInt(KEY_MEMORY_MB),
         routeFailed = data.getBoolean(KEY_ROUTE_FAILED)
     )
-
-    private fun putCookies(data: Bundle, cookies: List<Pair<String, String>>) {
-        data.putStringArray(KEY_COOKIE_NAMES, cookies.map { it.first }.toTypedArray())
-        data.putStringArray(KEY_COOKIE_VALUES, cookies.map { it.second }.toTypedArray())
-    }
 }

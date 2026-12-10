@@ -283,6 +283,7 @@ class WorkerService : Service(), SlotListener {
      */
     private fun prepareSlots() {
         if (slots.isNotEmpty()) return
+        prefs.clearLegacyKeys()
         val list = Proxies.parseList(prefs.proxies)
         val count = Parallel.slots(prefs.parallelLogins, Build.VERSION.SDK_INT)
         slots.add(LocalSlot(this, this))
@@ -294,16 +295,6 @@ class WorkerService : Service(), SlotListener {
         val memory = Parallel.memory(count, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
         if (memory.tooMuch) WorkerState.log("warning: ${memory.describe()}")
         coolUntilByRoute.clear()
-
-        // Logins that never finished (the app was killed) leave their route's cookies
-        // in an unknown state: drop them.
-        val unfinished = prefs.loginsInProgress
-        if (unfinished.isNotEmpty()) {
-            val jars = BotCheckCookies.loadJars(prefs.cookieJars)
-            jars.keys.removeAll(unfinished)
-            prefs.cookieJars = BotCheckCookies.dumpJars(jars)
-            prefs.loginsInProgress = emptySet()
-        }
     }
 
     private fun enqueueJob(job: IncomingMessage.Job) {
@@ -331,7 +322,7 @@ class WorkerService : Service(), SlotListener {
         val proxies = list.proxies
         // null is the direct connection: the only route with no proxies, or a LOCAL line.
         val choices: List<ProxyEntry?> = list.routes
-        val routes = choices.map { BotCheckCookies.routeOf(it) }
+        val routes = choices.map { Proxies.routeOf(it) }
         // With every route resting, a waiting login would sit for up to the whole rest,
         // long past the caller's patience. Answer at once so it can try again later.
         if (Parallel.allResting(routes, coolUntilByRoute, SystemClock.elapsedRealtime())) {
@@ -346,7 +337,7 @@ class WorkerService : Service(), SlotListener {
             val index = Parallel.pick(routes, prefs.proxyIndex, SystemClock.elapsedRealtime(), coolUntilByRoute)
             if (index < 0) break
             prefs.proxyIndex = (index + 1) % routes.size
-            startJob(slot, jobQueue.removeFirst(), choices[index], proxies)
+            startJob(slot, jobQueue.removeFirst(), choices[index])
         }
         if (active.isEmpty()) {
             if (jobQueue.isEmpty()) releaseWakeLock()
@@ -357,20 +348,15 @@ class WorkerService : Service(), SlotListener {
         updateStatusNotification(currentNotificationSummary())
     }
 
-    private fun startJob(slot: LoginSlot, job: IncomingMessage.Job, proxy: ProxyEntry?, proxies: List<ProxyEntry>) {
+    private fun startJob(slot: LoginSlot, job: IncomingMessage.Job, proxy: ProxyEntry?) {
         mainHandler.removeCallbacks(releaseSlotsRunnable)
         acquireWakeLock()
-        val route = BotCheckCookies.routeOf(proxy)
-        val jars = BotCheckCookies.loadJars(prefs.cookieJars)
-        BotCheckCookies.prune(jars, proxies)
-        val restoreCookies = jars[route] ?: emptyList()
-        prefs.cookieJars = BotCheckCookies.dumpJars(jars)
-        prefs.loginsInProgress = prefs.loginsInProgress + route
+        val route = Proxies.routeOf(proxy)
         val via = if (proxy != null) " via proxy ${proxy.label}" else ""
         WorkerState.log("job ${Protocol.shortId(job.id)} for ${job.username} — starting$via")
 
         active[job.id] = ActiveJob(job, slot, route, System.currentTimeMillis())
-        slot.start(job, proxy, restoreCookies)
+        slot.start(job, proxy)
     }
 
     override fun onSlotState(slot: Int, jobId: String, state: String) {
@@ -388,7 +374,6 @@ class WorkerService : Service(), SlotListener {
     override fun onSlotResult(slot: Int, result: JobResult) {
         val finished = active.remove(result.jobId) ?: return
         prefs.addLoginMemorySample(result.memoryMb)
-        finishRoute(finished.route, result.cookies)
         noteRouteOutcome(finished.route, result)
         clearChallenge(finished)
 
@@ -426,23 +411,9 @@ class WorkerService : Service(), SlotListener {
 
     /** How the log names a route: the proxy's label, never its password. */
     private fun routeLabel(route: String): String {
-        if (route == BotCheckCookies.routeOf(null)) return "the phone's own connection"
-        val proxy = Proxies.parseList(prefs.proxies).proxies.firstOrNull { BotCheckCookies.routeOf(it) == route }
+        if (route == Proxies.DIRECT) return "the phone's own connection"
+        val proxy = Proxies.parseList(prefs.proxies).proxies.firstOrNull { Proxies.routeOf(it) == route }
         return "proxy ${proxy?.label ?: "?"}"
-    }
-
-    /**
-     * Ends a login's hold on its route. [cookies] are the bot-check cookies to keep
-     * for the route's next login; none means the route starts as a fresh visitor.
-     */
-    private fun finishRoute(route: String, cookies: List<Pair<String, String>>) {
-        // Another login may still be running on the same route.
-        if (active.values.none { it.route == route }) {
-            prefs.loginsInProgress = prefs.loginsInProgress - route
-        }
-        val jars = BotCheckCookies.loadJars(prefs.cookieJars)
-        if (cookies.isEmpty()) jars.remove(route) else jars[route] = cookies
-        prefs.cookieJars = BotCheckCookies.dumpJars(jars)
     }
 
     override fun onSlotChallenge(slot: Int, jobId: String) {
@@ -472,7 +443,6 @@ class WorkerService : Service(), SlotListener {
         val running = active.remove(id)
         if (running != null) {
             running.slot.cancel(id)
-            finishRoute(running.route, emptyList())
             clearChallenge(running)
             val last = if (!running.lastState.isNullOrBlank()) " (last page: ${running.lastState})" else ""
             WorkerState.log("job ${Protocol.shortId(id)} ${running.job.username} -> $status in ${formatElapsed(running.startedAt)} (server cancelled)$last")
@@ -499,7 +469,6 @@ class WorkerService : Service(), SlotListener {
         active.clear()
         for (running in stopped) {
             running.slot.cancel(running.job.id)
-            finishRoute(running.route, emptyList())
             notificationManager.cancel(CHALLENGE_NOTIFICATION_ID + running.slot.index)
         }
         jobQueue.clear()

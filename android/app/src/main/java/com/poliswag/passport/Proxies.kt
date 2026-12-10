@@ -113,4 +113,12 @@ object Proxies {
         }
         return ProxyEntry(scheme, host, port, username, password)
     }
+
+    const val DIRECT = "direct"
+
+    /**
+     * Names the way a login goes out: the proxy's rule, or [DIRECT]. Used in logs and
+     * for route rests after a failure; never holds credentials.
+     */
+    fun routeOf(proxy: ProxyEntry?): String = proxy?.rule ?: DIRECT
 }

@@ -39,12 +39,44 @@
     if (text.includes('your username or password is incorrect')) return 'invalid';
     if (text.includes('your account has been disabled')) return 'invalid';
     if (text.includes('unable to log you in to this account')) return 'banned';
-    if (low.includes('allow_submit')) return 'consent';
-    if (low.includes('name="password"') || low.includes("name='password'") || low.includes('type="password"')) return 'login';
+    // The login form may be one page with both fields or two steps (username first,
+    // password after submit). PTC marks them with name/type, id or classes.
+    if (low.includes('name="password"') || low.includes("name='password'") || low.includes('type="password"') ||
+        low.includes('password-input')) return 'login';
+    if (low.includes('name="username"') || low.includes('id="username"') ||
+        low.includes('name="email"') || low.includes('type="email"') || low.includes('id="email"') ||
+        low.includes('username-input')) return 'login';
+    // After the login checks: a login page can carry an id="accept" control (for
+    // example a cookie banner), and the consent page has no username or password field.
+    if (low.includes('allow_submit') || low.includes('id="accept"')) return 'consent';
     return 'unknown';
   }
 
-  const api = { extractLoginCode, classifyPage };
+  // Calls onStuck once when the page has stayed 'unknown' (no login form, no
+  // recognizable answer) for ms. A block page with wording we do not know lands
+  // here, so the login fails fast instead of hanging until the server timeout.
+  // note(state) must be called on every classification; cancel() when done.
+  function createStuckDetector(onStuck, ms) {
+    let timer = null;
+    const stop = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    return {
+      note(state) {
+        if (state === 'unknown') {
+          if (timer === null) timer = setTimeout(() => { timer = null; onStuck(); }, ms);
+        } else {
+          stop();
+        }
+      },
+      cancel: stop,
+    };
+  }
+
+  const api = { extractLoginCode, classifyPage, createStuckDetector };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;
 })(typeof self !== 'undefined' ? self : globalThis);

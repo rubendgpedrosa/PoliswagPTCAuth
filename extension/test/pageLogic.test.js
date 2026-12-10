@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { extractLoginCode, classifyPage } = require('../lib/pageLogic');
+const { extractLoginCode, classifyPage, createStuckDetector } = require('../lib/pageLogic');
 
 test('extractLoginCode pulls the code from a pokemongo redirect string', () => {
   const html = `<a href="pokemongo://state=abc,code=THE_CODE_123">continue</a>`;
@@ -88,4 +88,40 @@ test('classifyPage detects the login form', () => {
 
 test('classifyPage returns unknown for an unrecognized page', () => {
   assert.strictEqual(classifyPage('<html><body>loading…</body></html>'), 'unknown');
+});
+
+test('createStuckDetector fires once when the page stays unknown', async () => {
+  let fired = 0;
+  const d = createStuckDetector(() => { fired += 1; }, 30);
+  d.note('unknown');
+  d.note('unknown');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(fired, 1);
+});
+
+test('createStuckDetector resets when the page becomes known, and cancel stops it', async () => {
+  let fired = 0;
+  const d = createStuckDetector(() => { fired += 1; }, 30);
+  d.note('unknown');
+  d.note('login'); // recovered before the timeout
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(fired, 0);
+  d.note('unknown');
+  d.cancel();
+  await new Promise((r) => setTimeout(r, 60));
+  assert.strictEqual(fired, 0);
+});
+
+test('classifyPage detects the login form by id/class markers (PTC two-step form)', () => {
+  assert.strictEqual(classifyPage('<input id="email" class="username-input" type="text">', ''), 'login');
+  assert.strictEqual(classifyPage('<input name="username" type="text">', ''), 'login');
+  assert.strictEqual(classifyPage('<input id="username">', ''), 'login');
+  assert.strictEqual(classifyPage('<button id="accept">OK</button><input name="username"><input type="password">', ''), 'login');
+  assert.strictEqual(classifyPage('<button id="accept">Allow</button>', ''), 'consent');
+  assert.strictEqual(classifyPage('<input class="password-input" type="password">', ''), 'login');
+  assert.strictEqual(classifyPage('<input type="email" name="email">', ''), 'login');
+});
+
+test('classifyPage detects the consent checkbox #accept', () => {
+  assert.strictEqual(classifyPage('<input id="accept" type="checkbox">', ''), 'consent');
 });

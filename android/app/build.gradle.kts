@@ -13,29 +13,30 @@ plugins {
     id("com.android.application")
 }
 
-abstract class CopyPageLogicTask : DefaultTask() {
-    @get:InputFile
+abstract class CopyPageScriptsTask : DefaultTask() {
+    @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val sourceFile: RegularFileProperty
+    abstract val sourceDir: DirectoryProperty
 
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
     @TaskAction
     fun copy() {
-        val src = sourceFile.get().asFile
-        if (!src.exists()) {
-            throw GradleException("Missing pageLogic.js at ${src.absolutePath}")
+        val src = sourceDir.get().asFile
+        val scripts = src.listFiles { f -> f.isFile && f.extension == "js" }
+        if (scripts.isNullOrEmpty()) {
+            throw GradleException("No page scripts (*.js) in ${src.absolutePath}")
         }
         val outDir = outputDir.get().asFile
         outDir.mkdirs()
-        src.copyTo(File(outDir, "pageLogic.js"), overwrite = true)
+        scripts.forEach { it.copyTo(File(outDir, it.name), overwrite = true) }
     }
 }
 
-val copyPageLogicTask = tasks.register<CopyPageLogicTask>("copyPageLogic") {
-    sourceFile.set(rootProject.layout.projectDirectory.file("../extension/lib/pageLogic.js"))
-    outputDir.set(layout.buildDirectory.dir("generated/assets/pageLogic"))
+val copyPageScriptsTask = tasks.register<CopyPageScriptsTask>("copyPageScripts") {
+    sourceDir.set(rootProject.layout.projectDirectory.dir("../extension/lib"))
+    outputDir.set(layout.buildDirectory.dir("generated/assets/pageScripts"))
 }
 
 val releaseKeystoreFile = System.getenv("POLISWAG_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
@@ -97,8 +98,8 @@ android {
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(
-            copyPageLogicTask,
-            CopyPageLogicTask::outputDir
+            copyPageScriptsTask,
+            CopyPageScriptsTask::outputDir
         )
     }
 }

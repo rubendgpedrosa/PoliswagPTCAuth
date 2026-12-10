@@ -69,14 +69,11 @@ go through the phone's own connection.
   the app that you use. The login page then operates like a page in a normal, open
   browser. This can decrease the number of bot checks. Without the permission, the
   app also works, but the page is fully hidden.
-- **Accounts do not mix.** Before each login, the app deletes the browser's cookies
-  and saved site data. Thus one account cannot sign in as a different account.
-- **The bot check remembers the device.** The app keeps only the cookies of the
-  site's bot check. It keeps one set for each proxy, and one set for logins without
-  a proxy. Thus each proxy looks like a different returning visitor to the site.
-- **A block stays on its proxy.** When a login through a proxy fails or is
-  cancelled, the app deletes the cookies of that proxy. Thus a block on one proxy
-  does not go to a different proxy.
+- **A clean profile for every login.** Before each login, the app deletes the
+  browser's cookies, saved site data, cache, history and form data. It also turns
+  third-party cookies off, like a current Chrome does. One account can therefore
+  not sign in as a different account. PTC's bot check always sees a first-time
+  visitor. It does not see a device that logged in many accounts.
 - **Update notice.** When a newer version is available, a yellow line shows below
   the app's name. Tap the line to open the download page. The app does not do this
   check itself. The helper does the check one time each day and tells the app. The
@@ -89,9 +86,9 @@ go through the phone's own connection.
 - **The page shows an error in place of the login form** (often "Error 15"). PTC's
   bot check blocks the phone's connection. Put the phone on a different connection.
   Mobile data usually works. Or add proxies (see below).
-- **Some logins are slower** (approximately 15 seconds, not the usual 5). The bot
-  check sees the phone as a new visitor. This occurs on the first login through each
-  proxy, and on the login after a failed login.
+- **Some logins are slower.** A login as a new visitor takes about 15 seconds,
+  not the usual 5. Every login starts as a new visitor, because each one gets a
+  clean profile.
 
 ## Captchas
 
@@ -211,6 +208,6 @@ uses your total.
   does one login at a time.
 - A login that waits for a free place in the app also counts against the helper's
   time limit (10 minutes by default). Keep Dragonite's concurrency near the total.
-- Two logins through one proxy share the bot-check cookies of that proxy. If one of
-  them fails, the next login through that proxy starts as a new visitor.
+- Every login starts with a fresh browser profile, so two logins through one proxy
+  never share cookies or other state.
 - When more than one login needs a captcha, each login shows its own notification.

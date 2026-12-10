@@ -5,8 +5,14 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.os.Handler
@@ -15,6 +21,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -29,14 +36,13 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 
-/** How one login ended. [cookies] are the bot-check cookies to keep for its route. */
+/** How one login ended. */
 data class JobResult(
     val jobId: String,
     val status: String,
     val loginCode: String?,
     val reason: String?,
     val lastState: String?,
-    val cookies: List<Pair<String, String>>,
     /** Memory of the process that ran the login, at its end, in MB. 0 when not measured. */
     val memoryMb: Int = 0,
     /** The proxy (or the phone's own connection) failed, not the login: rest that route. */
@@ -47,7 +53,6 @@ class WebViewJobRunner(
     context: Context,
     val job: IncomingMessage.Job,
     private val proxy: ProxyEntry?,
-    private val restoreCookies: List<Pair<String, String>>,
     private val onResult: (result: JobResult) -> Unit,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
     private val onStateChange: (jobId: String, state: String) -> Unit,
@@ -116,6 +121,9 @@ class WebViewJobRunner(
         // The app usually sits behind another app (the game) with this WebView off
         // screen. Keep its renderer at full priority so Android does not slow or kill it.
         wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        // Real input: the page script calls these instead of dispatching synthetic
+        // events, so the page sees isTrusted=true touches and keystrokes.
+        wv.addJavascriptInterface(NativeInput(wv), "poliswagNativeInput")
 
         // Give the page a phone-sized viewport so responsive pages render properly.
         val dm = appContext.resources.displayMetrics
@@ -198,7 +206,8 @@ class WebViewJobRunner(
                     "result" -> {
                         val status = msg.optString("status", Protocol.STATUS_ERROR)
                         val loginCode = msg.optString("login_code", "").ifEmpty { null }
-                        finishWithResult(status, loginCode, null)
+                        val routeFailed = msg.optBoolean("route_failed", false)
+                        finishWithResult(status, loginCode, null, routeFailed)
                     }
                 }
             }
@@ -207,6 +216,14 @@ class WebViewJobRunner(
         val useDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         if (useDocumentStart) {
             WebViewCompat.addDocumentStartJavaScript(wv, combinedScript, allowedOrigins)
+        }
+
+        wv.webChromeClient = object : android.webkit.WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                val m = consoleMessage ?: return false
+                onLog("page console ${m.sourceId()}:${m.lineNumber()} [${m.messageLevel()}]: ${m.message()}")
+                return true
+            }
         }
 
         wv.webViewClient = object : WebViewClient() {
@@ -278,6 +295,26 @@ class WebViewJobRunner(
                 )
             }
 
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: android.webkit.WebResourceResponse
+            ) {
+                // A main-frame 403/429/503 is the bot check refusing this route. End the
+                // login at once: the page would only submit again and hurt the IP more.
+                if (finished || !request.isForMainFrame) return
+                val code = errorResponse.statusCode
+                if (code == 403 || code == 429 || code == 503) {
+                    WorkerState.log("job ${Protocol.shortId(job.id)} — HTTP $code on ${request.method} ${request.url.path}")
+                    finishWithResult(
+                        Protocol.STATUS_ERROR,
+                        null,
+                        "blocked by the bot check (HTTP $code)",
+                        routeFailed = true
+                    )
+                }
+            }
+
             override fun onRenderProcessGone(
                 view: WebView,
                 detail: RenderProcessGoneDetail
@@ -289,18 +326,22 @@ class WebViewJobRunner(
 
         mainHandler.postDelayed(timeoutRunnable, LOCAL_TIMEOUT_MS)
 
-        // No PTC session may survive from the previous account: wipe all cookies and web
-        // storage. Then put back only the bot-check cookies saved for this login's route
-        // (see BotCheckCookies), so the site sees a returning visitor.
+        // Every login starts with a clean profile: no cookie, web storage, cache,
+        // history or form data may survive from the previous login, or the next
+        // account could be seen as the previous one (or as the same visitor by the
+        // bot check). The wipe finishes before the page loads.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(wv, true)
-        val kept = restoreCookies
+        // A current Chrome blocks third-party cookies by default; match that.
+        cookieManager.setAcceptThirdPartyCookies(wv, false)
+        try {
+            wv.clearHistory()
+            wv.clearFormData()
+        } catch (_: Exception) {
+        }
         WebStorage.getInstance().deleteAllData()
+        wv.clearCache(true)
         cookieManager.removeAllCookies {
-            for ((name, value) in kept) {
-                cookieManager.setCookie(ALLOWED_ORIGIN, BotCheckCookies.restoreHeader(name, value))
-            }
             cookieManager.flush()
             applyProxyThen {
                 if (!finished && webView === wv) {
@@ -342,9 +383,16 @@ class WebViewJobRunner(
         if (overlayHost == null && Settings.canDrawOverlays(appContext)) {
             try {
                 val host = FrameLayout(appContext)
+                // Debug builds can show the login page full screen, so a person can watch
+                // it: adb shell settings put global poliswag_visible_login 1. Off by
+                // default, so it never covers the game on a scanning phone.
+                val visible = appContext.applicationInfo.flags and
+                    android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
+                    Settings.Global.getString(appContext.contentResolver, "poliswag_visible_login") == "1"
+                val size = if (visible) WindowManager.LayoutParams.MATCH_PARENT else 1
                 val params = WindowManager.LayoutParams(
-                    1,
-                    1,
+                    size,
+                    size,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
@@ -411,10 +459,9 @@ class WebViewJobRunner(
             if (finished) return@post
             finished = true
             val finalState = lastState
-            val cookies = botCheckCookiesAfter(status)
             val memoryMb = processMemoryMb() // while the page is still loaded
             cleanupWebView()
-            onResult(JobResult(job.id, status, loginCode, reason, finalState, cookies, memoryMb, routeFailed))
+            onResult(JobResult(job.id, status, loginCode, reason, finalState, memoryMb, routeFailed))
         }
     }
 
@@ -423,19 +470,6 @@ class WebViewJobRunner(
         (android.os.Debug.getPss() / 1024L).toInt()
     } catch (_: Exception) {
         0
-    }
-
-    /**
-     * The bot-check cookies to keep for this route's next login: only when PTC itself
-     * answered. After any other ending the route starts again as a fresh visitor.
-     */
-    private fun botCheckCookiesAfter(status: String): List<Pair<String, String>> {
-        if (!BotCheckCookies.reachedPtc(status)) return emptyList()
-        return try {
-            BotCheckCookies.select(CookieManager.getInstance().getCookie(ALLOWED_ORIGIN))
-        } catch (_: Exception) {
-            emptyList()
-        }
     }
 
     private fun cleanupWebView() {
@@ -456,6 +490,74 @@ class WebViewJobRunner(
             }
         }
         removeOverlayHost()
+    }
+
+    /**
+     * The page script's handle on real input (window.poliswagNativeInput). Coordinates
+     * arrive in CSS pixels from getBoundingClientRect; the view wants physical pixels.
+     * Taps and text go through WebView.dispatchTouchEvent/dispatchKeyEvent, which the
+     * page receives as trusted events.
+     */
+    private inner class NativeInput(private val wv: WebView) {
+        @JavascriptInterface
+        fun tap(cssX: Float, cssY: Float) {
+            mainHandler.post { dispatchTap(wv, cssX, cssY) }
+        }
+
+        @JavascriptInterface
+        fun typeText(text: String) {
+            mainHandler.post {
+                if (!wv.hasFocus()) wv.requestFocus()
+                // Type as a keyboard app does, through the input connection: the page
+                // then sees phone typing (keyCode 229), not a hardware keyboard.
+                if (imeConnection(wv)?.commitText(text, 1) == true) return@post
+                // Fallback: one down/up pair per char from the virtual keyboard map. The
+                // page script checks that the char arrived and types it itself if not.
+                val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+                if (events != null) {
+                    for (e in events) wv.dispatchKeyEvent(e)
+                } else {
+                    wv.dispatchKeyEvent(KeyEvent(SystemClock.uptimeMillis(), text, 0, 0))
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun backspace() {
+            mainHandler.post {
+                if (imeConnection(wv)?.deleteSurroundingText(1, 0) != true) dispatchKey(wv, KeyEvent.KEYCODE_DEL)
+            }
+        }
+    }
+
+    private fun imeConnection(wv: WebView): InputConnection? =
+        try { wv.onCreateInputConnection(EditorInfo()) } catch (_: Exception) { null }
+
+    private fun dispatchTap(wv: WebView, cssX: Float, cssY: Float) {
+        try {
+            // wv.scale is physical pixels per CSS pixel: it already holds the screen
+            // density, so multiplying by density again sent taps ~3x too far.
+            val scale = wv.scale
+            val x = cssX * scale
+            val y = cssY * scale
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+            wv.dispatchTouchEvent(down)
+            down.recycle()
+            val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, x, y, 0)
+            wv.dispatchTouchEvent(up)
+            up.recycle()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun dispatchKey(wv: WebView, keyCode: Int) {
+        try {
+            val now = SystemClock.uptimeMillis()
+            wv.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            wv.dispatchKeyEvent(KeyEvent(now, now + 30, KeyEvent.ACTION_UP, keyCode, 0))
+        } catch (_: Exception) {
+        }
     }
 
     companion object {

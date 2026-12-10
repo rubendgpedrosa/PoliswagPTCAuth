@@ -1,6 +1,7 @@
 package com.poliswag.passport
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.webkit.WebView
 
@@ -14,6 +15,10 @@ class PassportApp : Application() {
             val process = getProcessName()
             val slot = process.substringAfter(':', "")
             if (slot.isNotEmpty()) WebView.setDataDirectorySuffix(slot)
+        }
+        // Debug builds only: lets chrome://inspect read the login page over adb.
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
         }
     }
 }

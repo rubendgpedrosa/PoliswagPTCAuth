@@ -161,11 +161,105 @@ function render() {
 
 // jobs in flight: tabId -> { id, username, password, url }
 const tabJobs = new Map();
+// Login windows this control tab opened (tabId -> windowId), to close them with the job.
+const tabWindows = new Map();
+// Windows still closing: a new login must not open while one is, because parallel
+// private windows share one private profile (and its cookies).
+let closingWindows = 0;
+// True when the extension may open private windows. Decided once at start.
+let incognitoMode = false;
+let warnedOtherIncognito = false;
 const challengedJobs = new Set();
 const pendingResults = [];
 // Jobs whose tab is still being created, and those cancelled during that time.
 const startingJobs = new Set();
 const cancelledBeforeStart = new Set();
+
+const SITE_ORIGIN = 'https://access.pokemon.com';
+
+// Each login runs in its own private (incognito) window: a fresh browser profile with
+// no cookies, storage or cache from any earlier login. Needs "Allow in Incognito" on
+// the extension; without it we fall back to a normal tab and wipe the site's data.
+async function isIncognitoAllowed() {
+  try {
+    if (globalThis.browser && browser.extension && browser.extension.isAllowedIncognitoAccess) {
+      return !!(await browser.extension.isAllowedIncognitoAccess());
+    }
+    return await new Promise((resolve) => {
+      chrome.extension.isAllowedIncognitoAccess((ok) => {
+        void chrome.runtime.lastError;
+        resolve(!!ok);
+      });
+    });
+  } catch {
+    return false;
+  }
+}
+
+// Removes every trace of the PTC site from the normal profile (fallback path only).
+async function clearSiteData() {
+  const types = {
+    cache: true,
+    cookies: true,
+    localStorage: true,
+    indexedDB: true,
+    serviceWorkers: true,
+    pluginData: true,
+  };
+  if (IS_FIREFOX_FAMILY) {
+    // Firefox's browsingData takes hostnames, not origins, and has no webSQL type.
+    await chrome.browsingData.remove({ hostnames: ['access.pokemon.com'] }, types);
+  } else {
+    await chrome.browsingData.remove({ origins: [SITE_ORIGIN] }, { ...types, webSQL: true });
+  }
+}
+
+// Opens a fresh profile for a login: a private window when allowed, else a normal tab
+// after wiping the site's data. Returns the tab, or null when none could be opened.
+async function openLoginTab(active) {
+  if (incognitoMode) {
+    const win = await chrome.windows.create({ url: 'about:blank', incognito: true, focused: active });
+    const tab = win.tabs && win.tabs[0];
+    if (tab) {
+      tabWindows.set(tab.id, win.id);
+      if (!warnedOtherIncognito) {
+        warnedOtherIncognito = true;
+        try {
+          const wins = await chrome.windows.getAll();
+          if (wins.some((w) => w.incognito && w.id !== win.id)) {
+            log('warning: another private window is open. The private profile is only discarded when the last private window closes, so its cookies can reach the next login');
+          }
+        } catch {}
+      }
+      return tab;
+    }
+    return null;
+  }
+  const tab = await chrome.tabs.create({ url: 'about:blank', active });
+  // Without incognito access the tab shares the normal profile: clear the PTC site's
+  // data so this login still starts with a fresh profile for the site.
+  try {
+    await clearSiteData();
+  } catch (err) {
+    chrome.tabs.remove(tab.id).catch(() => {});
+    throw err;
+  }
+  return tab;
+}
+
+// Closes the login tab (and its private window, if any). Returns a promise that
+// resolves when the window is really gone — the next login must wait for it.
+function closeLoginTab(tabId) {
+  const winId = tabWindows.get(tabId);
+  tabWindows.delete(tabId);
+  if (winId != null) {
+    closingWindows += 1;
+    return chrome.windows.remove(winId)
+      .catch(() => chrome.tabs.remove(tabId).catch(() => {}))
+      .finally(() => { closingWindows -= 1; });
+  }
+  return chrome.tabs.remove(tabId).catch(() => {});
+}
 
 // Proxies come only from the helper (its PROXIES_FILE). Without a list, logins use the
 // browser's own connection. Only access.pokemon.com goes through a proxy.
@@ -186,11 +280,14 @@ function usingProxies() {
   return !!(proxyList && proxyList.proxies.length);
 }
 
-// Chrome with proxies runs one login at a time; otherwise all start at once.
+// One login at a time. Every login needs its own clean browser profile: parallel
+// private windows would share one private profile (and its cookies), and a login in
+// the normal profile needs the site's data wiped before it starts. So the next job
+// waits until the previous login's window is fully closed.
 function pumpJobs() {
   if (!PER_TAB_PROXY && !usingProxies() && chromeRoute) {
     // The list lost its proxies: let the running login end on its proxy, then give
-    // the PTC site its own connection back before logins run side by side again.
+    // the PTC site its own connection back before the next login starts.
     if (tabJobs.size + startingJobs.size > 0 || clearingChromeProxy) return;
     clearingChromeProxy = true;
     chrome.proxy.settings.clear({ scope: 'regular' }).catch(() => {}).finally(() => {
@@ -201,7 +298,7 @@ function pumpJobs() {
     return;
   }
   while (waitingJobs.length) {
-    if (usingProxies() && !PER_TAB_PROXY && (tabJobs.size + startingJobs.size) > 0) return;
+    if (tabJobs.size + startingJobs.size + closingWindows > 0) return;
     startJob(waitingJobs.shift()).finally(pumpJobs);
   }
 }
@@ -529,11 +626,12 @@ async function startJob(job) {
   }
 
   const active = !IS_FIREFOX_FAMILY;
-  log(`job ${shortId(job.id)} for ${job.username} — opening ${active ? 'foreground' : 'background'} tab`);
+  log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} profile`);
   let tab;
   startingJobs.add(job.id);
   try {
-    tab = await chrome.tabs.create({ url: 'about:blank', active });
+    tab = await openLoginTab(active);
+    if (!tab) throw new Error('could not open a private window and no fallback tab');
   } catch (err) {
     startingJobs.delete(job.id);
     cancelledBeforeStart.delete(job.id);
@@ -553,7 +651,7 @@ async function startJob(job) {
     stats.failed += 1;
     log(`job ${shortId(job.id)} ${job.username} -> cancelled before start, closing tab`);
     render();
-    chrome.tabs.remove(tab.id).catch(() => {});
+    closeLoginTab(tab.id).finally(pumpJobs);
     return;
   }
   startingJobs.delete(job.id);
@@ -597,6 +695,7 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
   if (!job) return;
   tabJobs.delete(tabId);
   tabRoutes.delete(tabId);
+  tabWindows.delete(tabId);
   challengedJobs.delete(job.id);
   if (result.status === 'SUCCESS') stats.success += 1;
   else stats.failed += 1;
@@ -608,8 +707,12 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
     : (result.status !== 'SUCCESS' && job.lastState ? ` (last page: ${job.lastState})` : '');
   log(`job ${shortId(job.id)} ${job.username} -> ${result.status} in ${elapsed(job.startedAt)}${why}`);
   render();
-  if (closeTab) chrome.tabs.remove(tabId).catch(() => {});
-  pumpJobs();
+  if (closeTab) {
+    // Start the next login only when this one's window is fully closed.
+    closeLoginTab(tabId).finally(pumpJobs);
+  } else {
+    pumpJobs();
+  }
 }
 
 // Server gave up on a job (e.g. it timed out and already answered Dragonite). Close the
@@ -635,8 +738,7 @@ function cancelJob(id, status) {
     const last = job.lastState ? ` (last page: ${job.lastState})` : '';
     log(`job ${shortId(id)} ${job.username} -> ${status} in ${elapsed(job.startedAt)} (server cancelled, closing tab)${last}`);
     render();
-    chrome.tabs.remove(tabId).catch(() => {});
-    pumpJobs();
+    closeLoginTab(tabId).finally(pumpJobs);
     return;
   }
 }
@@ -667,16 +769,24 @@ function captureCodeFromUrl(details) {
 chrome.webNavigation.onBeforeNavigate.addListener(captureCodeFromUrl);
 chrome.webNavigation.onCommitted.addListener(captureCodeFromUrl);
 
+// A main-frame HTTP 403/429/503 from the login site is the bot check's hard block
+// page: nobody can solve it, so fail the job at once instead of waiting out the
+// server timeout.
+if (chrome.webRequest && chrome.webRequest.onCompleted) {
+  chrome.webRequest.onCompleted.addListener((details) => {
+    if (details.frameId !== 0 || !tabJobs.has(details.tabId)) return;
+    if (details.statusCode === 403 || details.statusCode === 429 || details.statusCode === 503) {
+      finishJob(details.tabId, { status: 'ERROR', reason: `blocked by the bot check (HTTP ${details.statusCode})` });
+    }
+  }, { urls: ['https://access.pokemon.com/*'] });
+}
+
 // Messages from the content script running in the job tab.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = sender.tab && sender.tab.id;
-  if (!tabId || !tabJobs.has(tabId)) {
-    if (msg && msg.type === 'need-credentials') {
-      sendResponse({ job: false });
-      return true;
-    }
-    return;
-  }
+  // Not our tab: stay silent. A second control tab answering "no job" first would
+  // stop the tab that owns the job from ever sending the credentials.
+  if (!tabId || !tabJobs.has(tabId)) return;
   const job = tabJobs.get(tabId);
 
   if (msg.type === 'need-credentials') {
@@ -836,6 +946,10 @@ async function start() {
   render();
   setInterval(renderActiveJobs, 1000);
   checkHostPermissions();
+  incognitoMode = await isIncognitoAllowed();
+  if (!incognitoMode) {
+    log('extension is not allowed in incognito — each login will wipe the PTC site data in the normal profile instead');
+  }
   let stored = {};
   try {
     stored = await chrome.storage.local.get({ helperUrl: '', workerToken: '' });

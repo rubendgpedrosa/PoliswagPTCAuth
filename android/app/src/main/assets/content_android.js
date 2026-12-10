@@ -4,11 +4,12 @@
   if (window.__poliswagPassportInjected) return;
   window.__poliswagPassportInjected = true;
 
-  if (!self.pageLogic || typeof window.poliswagBridge === 'undefined') {
+  if (!self.pageLogic || !self.inputSim || typeof window.poliswagBridge === 'undefined') {
     return;
   }
 
   const { classifyPage, extractLoginCode } = self.pageLogic;
+  const sim = self.inputSim;
   const bridge = window.poliswagBridge;
 
   let credentials = null;
@@ -21,6 +22,15 @@
   let evaluateRunning = false;
   let evaluatePending = false;
   let observer = null;
+
+  // Fails the job when the page stays unrecognized: a block page with new wording
+  // must not hang until the server timeout. No route_failed: an unknown page says
+  // nothing about the proxy or IP, and resting it would stop the only good route.
+  const stuck = self.pageLogic.createStuckDetector(() => {
+    if (done) return;
+    stopObserving();
+    postToHost({ type: 'result', status: 'ERROR' });
+  }, 25000);
 
   function postToHost(payload) {
     try {
@@ -61,73 +71,21 @@
     return credentialsPromise;
   }
 
-  // React-friendly value setter so the page registers the input.
-  function setNativeValue(el, value) {
-    const proto = Object.getPrototypeOf(el);
-    const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
-    const setter = descriptor && descriptor.set;
-    if (setter) setter.call(el, value); else el.value = value;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-
-  function isDisabled(el) {
-    return !!(el && (el.disabled || el.getAttribute('aria-disabled') === 'true'));
-  }
-
-  function findSubmit(root) {
-    const scope = root || document;
-    return scope.querySelector('button[type="submit"], input[type="submit"], button:not([type])');
-  }
-
-  function submitLogin(form) {
-    const btn = findSubmit(form) || findSubmit(document);
-    if (btn) {
-      if (isDisabled(btn)) return false;
-      btn.click();
-      return true;
-    }
-    if (form && typeof form.requestSubmit === 'function') {
-      form.requestSubmit();
-      return true;
-    }
-    if (form) {
-      form.submit();
-      return true;
-    }
-    return false;
-  }
-
-  // A random pause between two interactive steps. The bot check times the gap between
-  // actions, so filling both fields and clicking submit in one tick reads as a script.
-  function humanDelay(minMs, maxMs) {
-    return new Promise((resolve) => setTimeout(resolve, minMs + Math.random() * (maxMs - minMs)));
-  }
-
+  // Typing and tapping live in inputSim.js (shared with the extension): every field
+  // is typed character by character and every button gets a full pointer/touch/mouse
+  // sequence with human-like pauses.
   async function fillAndSubmitLogin() {
-    const email = document.querySelector('input[name="email"], input[type="email"]');
-    const password = document.querySelector('input[name="password"], input[type="password"]');
-    if (!email || !password || !credentials) return false;
-    email.focus();
-    await humanDelay(150, 500);
-    setNativeValue(email, credentials.username);
-    await humanDelay(300, 900);
-    password.focus();
-    await humanDelay(150, 500);
-    setNativeValue(password, credentials.password);
-    await humanDelay(500, 1500);
-    const form = password.closest('form') || email.closest('form');
-    return submitLogin(form);
+    if (!credentials) return false;
+    return sim.fillLoginForm(document, credentials.username, credentials.password);
   }
 
   function clickConsent() {
-    const allow = document.querySelector('[name="allow_submit"], button[type="submit"], input[type="submit"]');
-    if (allow) { allow.click(); return true; }
-    return false;
+    return sim.clickConsent(document);
   }
 
   function stopObserving() {
     done = true;
+    stuck.cancel();
     if (observer) {
       try { observer.disconnect(); } catch {}
     }
@@ -145,6 +103,7 @@
       if (!credentials) {
         credentials = await getCredentials();
         if (!credentials) {
+          stuck.cancel();
           stopObserving();
           return;
         }
@@ -154,6 +113,7 @@
       const html = document.documentElement.outerHTML;
       const visibleText = document.body ? document.body.innerText : '';
       const state = classifyPage(html, visibleText);
+      stuck.note(state);
       if (state !== 'challenge') challengeReported = false;
 
       if (state !== lastReportedState) {
@@ -192,7 +152,7 @@
         case 'consent':
           if (!consentClicked) {
             consentClicked = true;
-            void humanDelay(400, 1200).then(() => { if (!clickConsent()) consentClicked = false; }).catch(() => { consentClicked = false; });
+            void sim.humanDelay(400, 1200).then(() => clickConsent()).then((ok) => { if (!ok) consentClicked = false; }, () => { consentClicked = false; });
           }
           return;
         default:

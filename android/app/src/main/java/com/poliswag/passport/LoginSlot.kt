@@ -23,7 +23,7 @@ interface SlotListener {
 /** One place a login can run. A slot runs one login at a time (see Parallel). */
 interface LoginSlot {
     val index: Int
-    fun start(job: IncomingMessage.Job, proxy: ProxyEntry?, cookies: List<Pair<String, String>>)
+    fun start(job: IncomingMessage.Job, proxy: ProxyEntry?)
 
     /** Stops the login without a result. */
     fun cancel(jobId: String)
@@ -40,12 +40,11 @@ class LocalSlot(
     override val index = 0
     private var runner: WebViewJobRunner? = null
 
-    override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?, cookies: List<Pair<String, String>>) {
+    override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?) {
         val r = WebViewJobRunner(
             context = context,
             job = job,
             proxy = proxy,
-            restoreCookies = cookies,
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 listener.onSlotResult(index, result)
@@ -73,8 +72,8 @@ class LocalSlot(
 
 /**
  * Slots 1 and up: the login runs in a separate process of this app, so it has its
- * own proxy and cookies. The process is started when the slot gets a login and is
- * ended by [release], which gives its memory back at once.
+ * own proxy and browser profile. The process is started when the slot gets a login
+ * and is ended by [release], which gives its memory back at once.
  */
 class RemoteSlot(
     private val context: Context,
@@ -113,9 +112,9 @@ class RemoteSlot(
         }
     }
 
-    override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?, cookies: List<Pair<String, String>>) {
+    override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?) {
         jobId = job.id
-        val data = SlotMessages.startBundle(job, proxy, cookies)
+        val data = SlotMessages.startBundle(job, proxy)
         startData = data
         heardBack = false
         resent = false
@@ -240,7 +239,7 @@ class RemoteSlot(
         jobId = null
         waitingStart = null
         startData = null
-        listener.onSlotResult(index, JobResult(id, Protocol.STATUS_ERROR, null, reason, null, emptyList()))
+        listener.onSlotResult(index, JobResult(id, Protocol.STATUS_ERROR, null, reason, null))
     }
 
     companion object {

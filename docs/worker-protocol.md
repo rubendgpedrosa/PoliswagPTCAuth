@@ -85,9 +85,14 @@ list can hold proxy passwords: it goes only to workers that gave the token.
 Worker → helper:
 
 ```json
-{"type": "result", "id": "<uuid>", "status": "SUCCESS | INVALID | BANNED | ERROR", "login_code": "<code, SUCCESS only>"}
+{"type": "result", "id": "<uuid>", "status": "SUCCESS | INVALID | BANNED | ERROR", "login_code": "<code, SUCCESS only>", "route_failed": false}
 {"type": "challenge", "id": "<uuid>"}
 ```
+
+- `route_failed` (optional, Android): true when the proxy or connection itself failed.
+  This is a main-frame HTTP 403/429/503 from the login site or a page load error. The
+  worker rests that route for its cooldown and sends it no more logins. A page that
+  stays unrecognized for 25 s ends the job with `ERROR` but does not rest the route.
 
 - `challenge`: a captcha/bot check needs a human. Only used for stats; the job
   stays open until a `result` or a `cancel`.
@@ -98,12 +103,19 @@ Worker → helper:
 ## Running a login (what a worker does)
 
 1. Check `url` (https, host exactly `access.pokemon.com`).
-2. Open it in a fresh page/WebView.
-3. Inject `extension/lib/pageLogic.js`. On each DOM change, classify the page with
-   `classifyPage(html, visibleText)`:
-   - `login`: fill `input[name=email]` / `input[name=password]` with React-style
-     value setters (see `extension/content.js`), and submit once per page load.
-   - `consent`: click `[name=allow_submit]` once per page load.
+2. Open it in a clean browser profile, one login at a time per worker. The
+   extension opens each login in a new private (incognito) window. It closes the
+   window before the next login starts, because parallel private windows share one
+   profile. Without incognito permission it wipes the site's data in the normal
+   profile instead. The Android app runs each slot in its own process. It wipes
+   cookies, web storage, cache, history and form data before every login. Nothing
+   from one login may reach the next.
+3. Inject `extension/lib/pageLogic.js` and `extension/lib/inputSim.js`. On each DOM
+   change, classify the page with `classifyPage(html, visibleText)`:
+   - `login`: type into `input[name=email]` / `input[name=password]` character by
+     character and tap the submit button with a full pointer/touch/mouse sequence
+     (see `lib/inputSim.js`), once per page load.
+   - `consent`: tap `[name=allow_submit]` once per page load.
    - `challenge`: tell the user (focus the tab, or a notification on Android),
      send `challenge` once, then keep watching.
    - `invalid` → result `INVALID`. `banned` → result `BANNED`.

@@ -122,6 +122,14 @@ Each worker needs these two values:
 
 The control tab shows **connected**. Keep the control tab open.
 
+Each login opens in its own **private (incognito) window**. The window closes before
+the next login starts. So every login starts with a clean profile: no cookies,
+storage or cache from earlier logins. Allow the extension in incognito first
+(`chrome://extensions` → **Details** → **Allow in Incognito**; in Firefox:
+**…** → **Allow in Private Windows**). Without that permission, the extension
+clears the PTC site's data in the normal profile before each login instead. The
+extension runs one login at a time. For parallel logins, use the Android app.
+
 **Firefox and Zen.** The extension also works in Firefox and Zen, with two limits:
 
 - The browser removes the extension each time it restarts.

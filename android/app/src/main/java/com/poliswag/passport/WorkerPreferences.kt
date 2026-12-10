@@ -81,23 +81,6 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putInt(KEY_PROXY_INDEX, value).apply()
         }
 
-    /** Saved bot-check cookies per route, as JSON (see BotCheckCookies.loadJars). */
-    var cookieJars: String
-        get() = prefs.getString(KEY_COOKIE_JARS, "") ?: ""
-        set(value) {
-            prefs.edit().putString(KEY_COOKIE_JARS, value).apply()
-        }
-
-    /**
-     * The routes of the logins that are running now. Any still listed when the worker
-     * starts belong to logins that never finished (the app was killed).
-     */
-    var loginsInProgress: Set<String>
-        get() = (prefs.getString(KEY_LOGIN_IN_PROGRESS, "") ?: "").lines().filter { it.isNotEmpty() }.toSet()
-        set(value) {
-            prefs.edit().putString(KEY_LOGIN_IN_PROGRESS, value.joinToString("\n")).apply()
-        }
-
     val workerId: String
         get() {
             val existing = prefs.getString(KEY_WORKER_ID, null)
@@ -107,6 +90,17 @@ class WorkerPreferences(context: Context) {
             return generated
         }
 
+    /**
+     * Drops keys that older versions wrote and this one no longer reads. They can
+     * hold cookie values, so remove them once instead of leaving them on disk.
+     */
+    fun clearLegacyKeys() {
+        prefs.edit()
+            .remove("cookie_jars")
+            .remove("login_in_progress_route")
+            .apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "poliswag_passport_prefs"
         private const val KEY_HELPER_URL = "helper_url"
@@ -114,8 +108,6 @@ class WorkerPreferences(context: Context) {
         private const val KEY_WORKER_ID = "worker_id"
         private const val KEY_AUTO_START = "auto_start"
         private const val KEY_PROXIES = "proxies"
-        private const val KEY_COOKIE_JARS = "cookie_jars"
-        private const val KEY_LOGIN_IN_PROGRESS = "login_in_progress_route"
         private const val KEY_PROXY_INDEX = "proxy_index"
         private const val KEY_PARALLEL = "parallel_logins"
         private const val KEY_PROXY_COOLDOWN = "proxy_cooldown_minutes"

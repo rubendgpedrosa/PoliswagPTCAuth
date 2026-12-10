@@ -50,4 +50,12 @@ class ProxiesTest {
         // LOCAL alone is the same as no proxies.
         assertEquals(listOf<ProxyEntry?>(null), Proxies.parseList("LOCAL").routes)
     }
+
+    @Test
+    fun routeOfNamesTheRouteWithoutCredentials() {
+        assertEquals(Proxies.DIRECT, Proxies.routeOf(null))
+        val p = Proxies.parseLine("http://user:secret@host:8080")
+        assertEquals("http://host:8080", Proxies.routeOf(p))
+        assertFalse(Proxies.routeOf(p).contains("secret"))
+    }
 }
