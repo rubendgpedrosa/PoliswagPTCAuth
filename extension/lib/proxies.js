@@ -1,0 +1,121 @@
+// The helper's proxy list (PROXIES_FILE): one proxy per line, the same forms as the
+// Android app. Loads both as a classic browser script (sets globalThis.proxies) and as
+// a CommonJS module (module.exports) for unit tests.
+(function (root) {
+  'use strict';
+
+  const SCHEMES = ['http', 'https', 'socks5'];
+
+  // Accepted forms: host:port, host:port:user:pass, user:pass@host:port, and any of
+  // these with http://, https:// or socks5:// in front. Errors never quote the line,
+  // because a line can hold a password.
+  function parseLine(raw) {
+    let rest = String(raw).trim();
+    let scheme = 'http';
+    const schemeEnd = rest.indexOf('://');
+    if (schemeEnd >= 0) {
+      scheme = rest.slice(0, schemeEnd).toLowerCase();
+      if (!SCHEMES.includes(scheme)) throw new Error('scheme must be http, https or socks5');
+      rest = rest.slice(schemeEnd + 3);
+    }
+    rest = rest.replace(/\/+$/, '');
+
+    let username = '';
+    let password = '';
+    let hostPort = rest;
+    const at = rest.lastIndexOf('@'); // the password may contain '@'
+    if (at >= 0) {
+      const creds = rest.slice(0, at);
+      hostPort = rest.slice(at + 1);
+      const colon = creds.indexOf(':');
+      if (colon <= 0) throw new Error('expected user:pass before @');
+      username = creds.slice(0, colon);
+      password = creds.slice(colon + 1);
+    } else if (!rest.startsWith('[')) {
+      const parts = rest.split(':');
+      if (parts.length >= 4) { // host:port:user:pass (the password may contain ':')
+        hostPort = `${parts[0]}:${parts[1]}`;
+        username = parts[2];
+        password = parts.slice(3).join(':');
+      }
+    }
+
+    let host;
+    let portText;
+    if (hostPort.startsWith('[')) { // [ipv6]:port
+      const close = hostPort.indexOf(']');
+      if (close <= 1 || hostPort[close + 1] !== ':') throw new Error('expected [ipv6]:port');
+      host = hostPort.slice(1, close);
+      portText = hostPort.slice(close + 2);
+    } else {
+      const colon = hostPort.lastIndexOf(':');
+      if (colon <= 0) throw new Error('expected host:port');
+      host = hostPort.slice(0, colon);
+      portText = hostPort.slice(colon + 1);
+    }
+    if (!host || /[\s/@]/.test(host)) throw new Error('bad host');
+    const port = /^\d+$/.test(portText) ? Number(portText) : NaN;
+    if (!(port >= 1 && port <= 65535)) throw new Error('bad port');
+    // Chrome cannot log in to a SOCKS proxy; keep one rule for every worker.
+    if (scheme === 'socks5' && username) {
+      throw new Error('socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5');
+    }
+    return { scheme, host, port, username, password };
+  }
+
+  // Blank lines and # comments are skipped. LOCAL is the browser's own connection, as
+  // one more route. routes: null = own connection; no proxies means only that.
+  function parseList(text) {
+    const proxies = [];
+    const errors = [];
+    let local = false;
+    String(text || '').split(/\r?\n/).forEach((rawLine, index) => {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) return;
+      if (line.toUpperCase() === 'LOCAL') {
+        local = true;
+        return;
+      }
+      try {
+        proxies.push(parseLine(line));
+      } catch (err) {
+        errors.push(`line ${index + 1}: ${err.message}`);
+      }
+    });
+    const routes = proxies.length === 0 ? [null] : (local ? [null] : []).concat(proxies);
+    return { proxies, errors, local, routes };
+  }
+
+  function hostPort(proxy) {
+    return proxy.host.includes(':') ? `[${proxy.host}]:${proxy.port}` : `${proxy.host}:${proxy.port}`;
+  }
+
+  // Safe to log: no username or password.
+  function label(proxy) {
+    return proxy ? `proxy ${proxy.scheme} ${hostPort(proxy)}` : "the browser's own connection";
+  }
+
+  // Chrome: a PAC script that sends only the PTC login site through the proxy, so the
+  // rest of the browser keeps its own connection.
+  function pacScript(proxy) {
+    const kind = { http: 'PROXY', https: 'HTTPS', socks5: 'SOCKS5' }[proxy.scheme];
+    const target = JSON.stringify(`${kind} ${hostPort(proxy)}`);
+    return `function FindProxyForURL(url, host) {\n  if (host === "access.pokemon.com") return ${target};\n  return "DIRECT";\n}`;
+  }
+
+  // Firefox: the answer for proxy.onRequest. null (own connection) gives "direct".
+  function firefoxProxyInfo(proxy) {
+    if (!proxy) return { type: 'direct' };
+    if (proxy.scheme === 'socks5') return { type: 'socks', host: proxy.host, port: proxy.port, proxyDNS: true };
+    const info = { type: proxy.scheme, host: proxy.host, port: proxy.port };
+    if (proxy.username) {
+      const pair = `${proxy.username}:${proxy.password}`;
+      info.proxyAuthorizationHeader = `Basic ${btoa(unescape(encodeURIComponent(pair)))}`;
+    }
+    return info;
+  }
+
+  const api = { parseLine, parseList, label, pacScript, firefoxProxyInfo };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.proxies = api;
+})(typeof self !== 'undefined' ? self : globalThis);

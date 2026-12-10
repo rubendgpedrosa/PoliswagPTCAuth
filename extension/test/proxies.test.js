@@ -1,0 +1,53 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { parseLine, parseList, label, pacScript, firefoxProxyInfo } = require('../lib/proxies');
+
+test('parseLine reads every accepted form', () => {
+  assert.deepStrictEqual(parseLine('1.2.3.4:8080'), { scheme: 'http', host: '1.2.3.4', port: 8080, username: '', password: '' });
+  assert.deepStrictEqual(parseLine('p.example.com:3128:user:pa:ss'), { scheme: 'http', host: 'p.example.com', port: 3128, username: 'user', password: 'pa:ss' });
+  assert.deepStrictEqual(parseLine('http://user:p@ss:word@host:80/'), { scheme: 'http', host: 'host', port: 80, username: 'user', password: 'p@ss:word' });
+  assert.deepStrictEqual(parseLine('HTTPS://host:443'), { scheme: 'https', host: 'host', port: 443, username: '', password: '' });
+  assert.deepStrictEqual(parseLine('socks5://10.0.0.1:1080'), { scheme: 'socks5', host: '10.0.0.1', port: 1080, username: '', password: '' });
+  assert.deepStrictEqual(parseLine('u:p@[::1]:8080'), { scheme: 'http', host: '::1', port: 8080, username: 'u', password: 'p' });
+});
+
+test('parseList skips blanks, reports line numbers only, and reads LOCAL', () => {
+  const r = parseList('\n# comment\nLOCAL\n1.2.3.4:8080\nuser:secret@nope\nftp://h:1\nsocks5://u:secret@h:1080\nh:99999\n');
+  assert.strictEqual(r.proxies.length, 1);
+  assert.strictEqual(r.errors.length, 4);
+  assert.ok(r.errors[0].startsWith('line 5:'));
+  assert.ok(!r.errors.some((e) => e.includes('secret')));
+  assert.deepStrictEqual(r.routes, [null, r.proxies[0]]);
+});
+
+test('routes: no proxies is the own connection; without LOCAL only the proxies', () => {
+  assert.deepStrictEqual(parseList('').routes, [null]);
+  assert.deepStrictEqual(parseList('LOCAL').routes, [null]);
+  assert.strictEqual(parseList('a:1\nb:2').routes.length, 2);
+  assert.ok(!parseList('a:1').routes.includes(null));
+});
+
+test('label never shows the password', () => {
+  assert.strictEqual(label(parseLine('user:secret@host:8080')), 'proxy http host:8080');
+  assert.strictEqual(label(null), "the browser's own connection");
+});
+
+test('pacScript sends only the PTC site through the proxy', () => {
+  const pac = pacScript(parseLine('https://user:secret@[::1]:443'));
+  assert.ok(pac.includes('"HTTPS [::1]:443"'));
+  assert.ok(pac.includes('"access.pokemon.com"'));
+  assert.ok(!pac.includes('secret'));
+  // The script works as Chrome runs it.
+  const FindProxyForURL = new Function(`${pac}; return FindProxyForURL;`)();
+  assert.strictEqual(FindProxyForURL('https://access.pokemon.com/login', 'access.pokemon.com'), 'HTTPS [::1]:443');
+  assert.strictEqual(FindProxyForURL('https://example.com/', 'example.com'), 'DIRECT');
+  assert.strictEqual(new Function(`${pacScript(parseLine('socks5://h:1080'))}; return FindProxyForURL;`)()('', 'access.pokemon.com'), 'SOCKS5 h:1080');
+});
+
+test('firefoxProxyInfo carries the password only in the proxy header', () => {
+  assert.deepStrictEqual(firefoxProxyInfo(null), { type: 'direct' });
+  assert.deepStrictEqual(firefoxProxyInfo(parseLine('host:8080')), { type: 'http', host: 'host', port: 8080 });
+  const info = firefoxProxyInfo(parseLine('user:pässwörd@host:8080'));
+  assert.strictEqual(Buffer.from(info.proxyAuthorizationHeader.slice(6), 'base64').toString('utf8'), 'user:pässwörd');
+  assert.deepStrictEqual(firefoxProxyInfo(parseLine('socks5://h:1080')), { type: 'socks', host: 'h', port: 1080, proxyDNS: true });
+});

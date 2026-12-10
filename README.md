@@ -253,8 +253,37 @@ To correct this:
 - **Android app:** Put the phone on a different connection. Mobile data usually
   works. Or add proxies in the app. See
   [`android/README.md`](android/README.md#proxies-optional).
-- **Browser extension:** The extension uses the browser's connection. Use a
-  browser on a connection that PTC accepts.
+- **Browser extension:** Give the helper a proxy list (see
+  [Proxies for the browser extension](#proxies-for-the-browser-extension)). Or use
+  a browser on a connection that PTC accepts.
+
+## Proxies for the browser extension
+
+The extension gets its proxies only from the helper. Without a list from the
+helper, the extension uses the browser's own connection.
+
+1. Write the proxies in a text file, one proxy on each line. The forms are the same
+   as in the Android app's **Proxies** box. A `LOCAL` line is the browser's own
+   connection.
+2. Give the file to the helper with the `PROXIES_FILE` setting (see
+   [Settings](#settings)). In Docker, mount the file into the container.
+
+The helper sends the list to the extension when the extension connects, and again
+when the file changes. Each login uses the next proxy on the list. Only the PTC
+login site goes through the proxy. The rest of the browser keeps its own connection.
+
+| Browser | Logins with proxies |
+|---|---|
+| Firefox, Zen | Each login tab gets its own proxy. Logins run at the same time. |
+| Chrome, Edge, Brave | One proxy setting for the full browser. Thus the extension does one login at a time, each on the next proxy. |
+
+- A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
+  or a SOCKS5 proxy that accepts your IP address.
+- In Chrome, the logins that wait for their turn count against the helper's time
+  limit (10 minutes by default). Keep Dragonite's `token_init_concurrency` low.
+- If the extension cannot set the proxy, that login fails. The extension never
+  connects without the proxy. Example: a different extension controls the proxy
+  setting.
 
 ---
 

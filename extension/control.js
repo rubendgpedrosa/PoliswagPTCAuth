@@ -166,6 +166,87 @@ const pendingResults = [];
 // Jobs whose tab is still being created, and those cancelled during that time.
 const startingJobs = new Set();
 const cancelledBeforeStart = new Set();
+
+// Proxies come only from the helper (its PROXIES_FILE). Without a list, logins use the
+// browser's own connection. Only access.pokemon.com goes through a proxy.
+// Firefox chooses a proxy per request, so each login tab gets the next route and logins
+// run side by side. Chrome has one proxy setting for the whole browser: with proxies it
+// runs one login at a time, each on the next route, so no login changes IP halfway.
+const proxyApi = globalThis.browser && globalThis.browser.proxy ? globalThis.browser.proxy : chrome.proxy;
+const PER_TAB_PROXY = !!(proxyApi && proxyApi.onRequest);
+let proxyList = null; // parseList() of the helper's list, or null when it sent none
+let proxyIndex = 0;
+const tabRoutes = new Map(); // tabId -> route (null = own connection), Firefox only
+let chromeRoute = null; // the route Chrome's proxy setting points at now
+const waitingJobs = [];
+
+function usingProxies() {
+  return !!(proxyList && proxyList.proxies.length);
+}
+
+// Chrome with proxies runs one login at a time; otherwise all start at once.
+function pumpJobs() {
+  while (waitingJobs.length) {
+    if (usingProxies() && !PER_TAB_PROXY && (tabJobs.size + startingJobs.size) > 0) return;
+    startJob(waitingJobs.shift()).finally(pumpJobs);
+  }
+}
+
+function nextRoute() {
+  if (!usingProxies()) return null;
+  const route = proxyList.routes[proxyIndex % proxyList.routes.length];
+  proxyIndex = (proxyIndex + 1) % proxyList.routes.length;
+  return route;
+}
+
+// Chrome: point the browser's proxy setting for access.pokemon.com at the route.
+async function applyChromeProxy(route) {
+  if (route) {
+    await chrome.proxy.settings.set({
+      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route) } },
+      scope: 'regular',
+    });
+  } else {
+    await chrome.proxy.settings.clear({ scope: 'regular' });
+  }
+  const { levelOfControl } = await chrome.proxy.settings.get({});
+  if (levelOfControl !== 'controlled_by_this_extension' && !(route === null && levelOfControl !== 'controlled_by_other_extensions')) {
+    throw new Error('another extension or a policy controls the proxy setting');
+  }
+  chromeRoute = route;
+}
+
+function setProxyList(text) {
+  proxyList = proxies.parseList(text);
+  proxyIndex = 0;
+  const own = proxyList.local || !proxyList.proxies.length ? " + the browser's own connection" : '';
+  log(`proxy list from the helper: ${proxyList.proxies.length} proxies${own}`);
+  for (const err of proxyList.errors) log(`proxy list from the helper: ${err}`);
+  if (!PER_TAB_PROXY && !usingProxies() && chromeRoute) {
+    applyChromeProxy(null).catch(() => {});
+  }
+  pumpJobs();
+}
+
+if (PER_TAB_PROXY) {
+  proxyApi.onRequest.addListener(
+    (details) => proxies.firefoxProxyInfo(tabRoutes.get(details.tabId) || null),
+    { urls: ['https://access.pokemon.com/*'] },
+  );
+} else if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
+  // Chrome asks for the proxy's password here; the PAC script cannot carry it.
+  chrome.webRequest.onAuthRequired.addListener((details, callback) => {
+    if (details.isProxy && chromeRoute && chromeRoute.username) {
+      callback({ authCredentials: { username: chromeRoute.username, password: chromeRoute.password } });
+    } else {
+      callback({});
+    }
+  }, { urls: ['https://access.pokemon.com/*'] }, ['asyncBlocking']);
+  // The setting stays after the tab closes; give the PTC site its own connection back.
+  window.addEventListener('pagehide', () => {
+    if (chromeRoute) chrome.proxy.settings.clear({ scope: 'regular' });
+  });
+}
 let ws = null;
 let replaced = false;
 let connectGen = 0; // bumped on every reconnect-with-new-settings; stale sockets ignore their close
@@ -412,7 +493,10 @@ function connect() {
     if (gen !== connectGen) return; // a socket we already replaced: ignore its jobs
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
-    if (msg.type === 'job') startJob(msg);
+    if (msg.type === 'job') {
+      waitingJobs.push(msg);
+      pumpJobs();
+    } else if (msg.type === 'proxies') setProxyList(msg.proxies);
     else if (msg.type === 'cancel') cancelJob(msg.id, msg.status || 'CANCELLED');
     else if (msg.type === 'info') showUpdateNotice(msg.latest_version);
   };
@@ -459,9 +543,22 @@ async function startJob(job) {
     return;
   }
   startingJobs.delete(job.id);
+  const route = nextRoute();
   tabJobs.set(tab.id, { ...job, startedAt });
   stats.total += 1;
   render();
+
+  if (usingProxies()) {
+    try {
+      if (PER_TAB_PROXY) tabRoutes.set(tab.id, route);
+      else await applyChromeProxy(route);
+      log(`job ${shortId(job.id)} ${job.username} — through ${proxies.label(route)}`);
+    } catch (err) {
+      // Never fall back to the own connection without saying so: fail the login.
+      finishJob(tab.id, { status: 'ERROR', reason: `could not set the proxy: ${err && err.message ? err.message : err}` });
+      return;
+    }
+  }
 
   try {
     await chrome.tabs.update(tab.id, { url: job.url });
@@ -485,6 +582,7 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
   const job = tabJobs.get(tabId);
   if (!job) return;
   tabJobs.delete(tabId);
+  tabRoutes.delete(tabId);
   challengedJobs.delete(job.id);
   if (result.status === 'SUCCESS') stats.success += 1;
   else stats.failed += 1;
@@ -497,12 +595,19 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
   log(`job ${shortId(job.id)} ${job.username} -> ${result.status} in ${elapsed(job.startedAt)}${why}`);
   render();
   if (closeTab) chrome.tabs.remove(tabId).catch(() => {});
+  pumpJobs();
 }
 
 // Server gave up on a job (e.g. it timed out and already answered Dragonite). Close the
 // lingering job tab. We do NOT send a result back — the server already settled it; the
 // tabJobs delete also stops onRemoved from re-reporting an ERROR.
 function cancelJob(id, status) {
+  const waiting = waitingJobs.findIndex((job) => job.id === id);
+  if (waiting >= 0) {
+    const [job] = waitingJobs.splice(waiting, 1);
+    log(`job ${shortId(id)} ${job.username} -> ${status} (server cancelled while it waited)`);
+    return;
+  }
   if (startingJobs.has(id)) {
     cancelledBeforeStart.add(id); // startJob closes the tab once it exists
     return;
@@ -510,12 +615,14 @@ function cancelJob(id, status) {
   for (const [tabId, job] of tabJobs) {
     if (job.id !== id) continue;
     tabJobs.delete(tabId);
+    tabRoutes.delete(tabId);
     challengedJobs.delete(id);
     stats.failed += 1;
     const last = job.lastState ? ` (last page: ${job.lastState})` : '';
     log(`job ${shortId(id)} ${job.username} -> ${status} in ${elapsed(job.startedAt)} (server cancelled, closing tab)${last}`);
     render();
     chrome.tabs.remove(tabId).catch(() => {});
+    pumpJobs();
     return;
   }
 }
