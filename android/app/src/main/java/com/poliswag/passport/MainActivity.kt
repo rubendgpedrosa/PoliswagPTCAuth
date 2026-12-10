@@ -31,8 +31,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tokenInput: EditText
     private lateinit var proxiesInput: EditText
     private lateinit var parallelInput: EditText
-    private lateinit var perProxyInput: EditText
-    private lateinit var proxyWaitInput: EditText
     private lateinit var proxyCooldownInput: EditText
     private lateinit var memoryText: TextView
     private lateinit var updateText: TextView
@@ -65,8 +63,6 @@ class MainActivity : AppCompatActivity() {
         tokenInput.setText(prefs.workerToken)
         proxiesInput.setText(prefs.proxies)
         parallelInput.setText(prefs.parallelLogins.toString())
-        perProxyInput.setText(prefs.loginsPerProxy.toString())
-        proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
         proxyCooldownInput.setText(prefs.proxyCooldownMinutes.toString())
         workerIdText.text = prefs.workerId
 
@@ -224,12 +220,6 @@ class MainActivity : AppCompatActivity() {
         helperCard.addView(proxiesInput)
 
         parallelInput = numberField("Logins at once, in total", "1", helperCard)
-        perProxyInput = numberField("Logins at once per proxy or IP", "1", helperCard)
-        proxyWaitInput = numberField(
-            "Wait between logins on the same proxy or IP (seconds)",
-            Parallel.DEFAULT_WAIT_SECONDS.toString(),
-            helperCard
-        )
         proxyCooldownInput = numberField(
             "Rest a proxy or IP after it fails (minutes, 0 = off)",
             Parallel.DEFAULT_COOLDOWN_MINUTES.toString(),
@@ -246,9 +236,7 @@ class MainActivity : AppCompatActivity() {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: android.text.Editable?) = updateMemoryNote()
         }
-        proxiesInput.addTextChangedListener(refreshMemory)
         parallelInput.addTextChangedListener(refreshMemory)
-        perProxyInput.addTextChangedListener(refreshMemory)
 
         helperCard.addView(Ui.label(this, "Worker ID"))
         workerIdText = TextView(this).apply {
@@ -330,15 +318,10 @@ class MainActivity : AppCompatActivity() {
         prefs.workerToken = tokenInput.text.toString()
         prefs.proxies = proxiesInput.text.toString()
         prefs.parallelLogins = parallelInput.text.toString().trim().toIntOrNull() ?: 1
-        prefs.loginsPerProxy = perProxyInput.text.toString().trim().toIntOrNull() ?: 1
-        prefs.proxyWaitSeconds = proxyWaitInput.text.toString().trim().toIntOrNull()
-            ?: Parallel.DEFAULT_WAIT_SECONDS
         prefs.proxyCooldownMinutes = proxyCooldownInput.text.toString().trim().toIntOrNull()
             ?: Parallel.DEFAULT_COOLDOWN_MINUTES
         // Show what was kept: numbers outside the range are pulled back into it.
         parallelInput.setText(prefs.parallelLogins.toString())
-        perProxyInput.setText(prefs.loginsPerProxy.toString())
-        proxyWaitInput.setText(prefs.proxyWaitSeconds.toString())
         proxyCooldownInput.setText(prefs.proxyCooldownMinutes.toString())
     }
 
@@ -353,13 +336,7 @@ class MainActivity : AppCompatActivity() {
      * more than the phone has free. It only warns: the choice stays the user's.
      */
     private fun updateMemoryNote() {
-        val proxyCount = Proxies.parseList(proxiesInput.text.toString()).proxies.size
-        val slots = Parallel.slots(
-            requested = parallelInput.text.toString().trim().toIntOrNull() ?: 1,
-            perRoute = perProxyInput.text.toString().trim().toIntOrNull() ?: 1,
-            routeCount = proxyCount,
-            sdkInt = Build.VERSION.SDK_INT
-        )
+        val slots = Parallel.slots(parallelInput.text.toString().trim().toIntOrNull() ?: 1, Build.VERSION.SDK_INT)
         val memory = Parallel.memory(slots, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
         memoryText.text = memory.describe()
         memoryText.setTextColor(if (memory.tooMuch) Ui.GOLD else Ui.TEXT_MUTED)
@@ -414,8 +391,6 @@ class MainActivity : AppCompatActivity() {
         tokenInput.isEnabled = !isRunning
         proxiesInput.isEnabled = !isRunning
         parallelInput.isEnabled = !isRunning
-        perProxyInput.isEnabled = !isRunning
-        proxyWaitInput.isEnabled = !isRunning
         proxyCooldownInput.isEnabled = !isRunning
         challengeSlots = snap.challengeSlots
         val installed = installedVersion()

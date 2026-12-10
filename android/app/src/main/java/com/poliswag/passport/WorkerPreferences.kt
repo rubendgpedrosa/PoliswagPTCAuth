@@ -34,13 +34,6 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putString(KEY_PROXIES, value.trim()).apply()
         }
 
-    /** How many logins may run through one proxy (or the device's own IP) at once. */
-    var loginsPerProxy: Int
-        get() = prefs.getInt(KEY_PER_PROXY, 1).coerceIn(1, Parallel.MAX)
-        set(value) {
-            prefs.edit().putInt(KEY_PER_PROXY, value.coerceIn(1, Parallel.MAX)).apply()
-        }
-
     /**
      * Minutes a proxy (or the phone's own IP) rests after it failed to carry a login.
      * 0 turns resting off.
@@ -50,13 +43,6 @@ class WorkerPreferences(context: Context) {
             .coerceIn(0, Parallel.MAX_COOLDOWN_MINUTES)
         set(value) {
             prefs.edit().putInt(KEY_PROXY_COOLDOWN, value.coerceIn(0, Parallel.MAX_COOLDOWN_MINUTES)).apply()
-        }
-
-    /** Seconds between the start of two logins through the same proxy (or own IP). */
-    var proxyWaitSeconds: Int
-        get() = prefs.getInt(KEY_PROXY_WAIT, Parallel.DEFAULT_WAIT_SECONDS).coerceIn(0, Parallel.MAX_WAIT_SECONDS)
-        set(value) {
-            prefs.edit().putInt(KEY_PROXY_WAIT, value.coerceIn(0, Parallel.MAX_WAIT_SECONDS)).apply()
         }
 
     /** How many logins the user wants at once in total (see Parallel.slots for what is used). */
@@ -132,8 +118,6 @@ class WorkerPreferences(context: Context) {
         private const val KEY_LOGIN_IN_PROGRESS = "login_in_progress_route"
         private const val KEY_PROXY_INDEX = "proxy_index"
         private const val KEY_PARALLEL = "parallel_logins"
-        private const val KEY_PER_PROXY = "logins_per_proxy"
-        private const val KEY_PROXY_WAIT = "proxy_wait_seconds"
         private const val KEY_PROXY_COOLDOWN = "proxy_cooldown_minutes"
         private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
         private const val KEY_LATEST_VERSION = "latest_version"
