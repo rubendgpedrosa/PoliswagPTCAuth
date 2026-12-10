@@ -1,325 +1,373 @@
 # Poliswag Passport
 
-Poliswag Passport logs in to Pokémon Trainer Club (PTC) for Dragonite, using a
-real browser that you control. Because the login happens in a normal browser, it
-gets past the bot checks that block server-side login tools.
+Poliswag Passport logs in to Pokémon Trainer Club (PTC) for Dragonite. It does each
+login in a real browser that you control. PTC sees a normal browser, so its bot
+check does not block the login. It blocks server-side login tools.
 
 ## How it works
 
-There are two parts:
+Poliswag Passport has two parts:
 
-1. **The helper** — a small Docker container that runs next to Dragonite.
-   Dragonite asks it for PTC logins.
-2. **A worker** — the thing that actually does the login. Pick one, or use both:
-   - the **browser extension**, in a browser on any PC, or
-   - the **Android app**, on a phone or Android box.
+1. **The helper.** This is a small Docker container that runs next to Dragonite.
+   Dragonite asks the helper for PTC logins.
+2. **A worker.** The worker does the login. You can use one type of worker or both:
+   - the **browser extension**, in a browser on a PC
+   - the **Android app**, on a phone or an Android box
 
 ```text
 Dragonite  ->  helper (Docker, port 5090)  <-  worker: browser extension and/or Android app
 ```
 
-Dragonite asks the helper for a login code. The helper passes the job to a
-connected worker. The worker logs in to PTC and sends the code back.
+1. Dragonite asks the helper for a login code.
+2. The helper sends the job to a connected worker.
+3. The worker logs in to PTC and sends the code back.
 
 ## What you need
 
-- A server with Docker (normally the one that runs Dragonite).
-- For the worker, one of:
-  - a PC with Chrome, Edge, Brave or another Chromium browser, or
-  - an Android 8.0+ phone or box.
-- From the project's **Releases** page: the extension zip and/or the Android APK.
+- A server with Docker. Usually this is the server that runs Dragonite.
+- For the worker, one of these:
+  - a PC with Chrome, Edge, Brave or a different Chromium browser
+  - a phone or a box with Android 8.0 or newer
+- The extension zip, the Android APK, or both. Get them from the **Releases** page.
 
 ## Setup
 
 ### 1. Start the helper
 
-First make a password for your workers. Run this and keep the result:
+1. Make a password for your workers. Run this command and keep the result:
 
-```bash
-openssl rand -hex 32
-```
+   ```bash
+   openssl rand -hex 32
+   ```
 
-That value is your `WORKER_TOKEN`. Then start the helper, with your value in
-place of the dots:
+   This value is your `WORKER_TOKEN`.
 
-```bash
-docker run -d --name poliswag-passport --restart unless-stopped \
-  -e WORKER_TOKEN=... \
-  -v passport-data:/data -p 5090:5090 \
-  ghcr.io/rubendgpedrosa/poliswagptcauth:latest
-```
+2. Start the helper. Put your `WORKER_TOKEN` in place of the dots:
 
-If you use Docker Compose, copy
+   ```bash
+   docker run -d --name poliswag-passport --restart unless-stopped \
+     -e WORKER_TOKEN=... \
+     -v passport-data:/data -p 5090:5090 \
+     ghcr.io/rubendgpedrosa/poliswagptcauth:latest
+   ```
+
+If you use Docker Compose, use
 [`deploy/docker-compose.example.yml`](deploy/docker-compose.example.yml) instead.
 
-### 2. Point Dragonite at the helper
+### 2. Connect Dragonite to the helper
 
-In Dragonite's config, then restart Dragonite:
+1. Add this to the Dragonite config:
+
+   ```toml
+   [auth.ptc]
+   remote_auth_url = "http://poliswag-passport:5090/api/v1/login-code"
+   ```
+
+2. Restart Dragonite.
+
+This address is correct when Dragonite and the helper are on the same Docker
+network. If they are not, use the server's IP address in place of
+`poliswag-passport`.
+
+#### Several logins at the same time
+
+Dragonite controls how many logins it sends and how fast. The worker does the
+logins that it gets, up to its own limit. You do not need proxies in Dragonite. The
+proxies are in the worker.
 
 ```toml
 [auth.ptc]
-remote_auth_url = "http://poliswag-passport:5090/api/v1/login-code"
+token_init_concurrency = 5        # logins Dragonite sends at the same time
+token_init_interval_seconds = 30  # time between logins, for each Dragonite thread
 ```
 
-This address works when Dragonite and the helper are on the same Docker network.
-Otherwise use the server's IP address in place of `poliswag-passport`.
+In the Android app, set **Logins at once, in total** to the same number as
+`token_init_concurrency`.
+
+Do the logins still come one at a time? Look at the helper's log:
+
+```bash
+docker logs poliswag-passport
+```
+
+Each new login shows as a `login-code request` line. If these lines come some
+seconds apart, Dragonite sends the logins one at a time.
 
 ### 3. Connect a worker
 
-Both workers need the same two things:
+> [!WARNING]
+> Logins contain PTC passwords. A `ws://` address does not encrypt them. Use a
+> `ws://` address only on your own network or through a VPN such as Tailscale. Do
+> not open port `5090` to the internet. Without a VPN, put a reverse proxy with
+> HTTPS in front of the helper and use a `wss://` address.
+
+Each worker needs these two values:
 
 - **Helper address:** `ws://<server-ip>:5090/ws`, for example
   `ws://192.168.1.10:5090/ws`.
 - **Worker token:** your `WORKER_TOKEN` from step 1.
 
-#### Option A — browser extension
+#### Option A: browser extension
 
-1. Download `poliswag-passport-extension.zip` from the release and unzip it.
-2. Open `chrome://extensions` and turn on **Developer mode** (top right).
-3. Click **Load unpacked** and pick the unzipped `extension` folder.
-4. A **Poliswag Passport** control tab opens (or click the extension's toolbar
-   icon). In its **Helper** panel, type the helper address and the worker token,
-   then click **Save**.
+1. Download `poliswag-passport-extension.zip` from the release.
+2. Unzip the file.
+3. Open `chrome://extensions`.
+4. Turn on **Developer mode** (top right).
+5. Click **Load unpacked**.
+6. Select the unzipped `extension` folder.
+   The **Poliswag Passport** control tab opens. If it does not open, click the
+   extension's toolbar icon.
+7. In the **Helper** panel, type the helper address and the worker token.
+8. Click **Save**.
 
-Keep the control tab open. It should say **connected**.
+The control tab shows **connected**. Keep the control tab open.
 
-Firefox and Zen also work, with two limits: the extension is removed every time
-the browser restarts, and they only accept a `wss://` helper address (see
-[Using it away from home](#using-it-away-from-home-tailscale)). To load it there,
-open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**
-and pick `manifest.json` in the unzipped `extension` folder.
+**Firefox and Zen.** The extension also works in Firefox and Zen, with two limits:
 
-#### Option B — Android app
+- The browser removes the extension each time it restarts.
+- The browser accepts only a `wss://` helper address. See
+  [Use it away from home](#use-it-away-from-home-tailscale).
+
+To load the extension in Firefox or Zen:
+
+1. Open `about:debugging#/runtime/this-firefox`.
+2. Click **Load Temporary Add-on**.
+3. Select `manifest.json` in the unzipped `extension` folder.
+
+#### Option B: Android app
 
 1. Install `poliswag-passport-android.apk` from the release.
-2. Open the app, type the helper address and the worker token, and tap **Start**.
+2. Open the app.
+3. Type the helper address and the worker token.
+4. Tap **Start**.
 
-It should say **Connected**. The app keeps working in the background and starts
-again after a reboot. The full guide, including captchas and proxies, is in
+The app shows **Connected**. The app continues to work in the background. It starts
+again after a reboot. For captchas, proxies and more, read
 [`android/README.md`](android/README.md).
 
 ### 4. Done
 
-Once a worker says connected, Dragonite's PTC logins go through it. You can
-connect several workers (more control tabs, more phones); the helper shares the
-logins between them.
+When a worker shows connected, Dragonite's PTC logins go through that worker.
+
+You can connect more than one worker: more control tabs, more phones. The helper
+divides the logins between them.
 
 ## Keep these running
 
-- The helper container (it restarts by itself).
-- At least one worker: the extension's **control tab**, or the Android app.
+- The helper container. It restarts automatically.
+- One worker or more: the extension's **control tab**, or the Android app.
 
-Each control tab is its own worker. If you **duplicate** a control tab, the copy
-shares its identity with the original and one of them stops with "connection
-replaced"; close the duplicate.
+Each control tab is a different worker. Do not duplicate a control tab. A copy has
+the same identity as the original, and one of the two stops with "connection
+replaced". If this occurs, close the copy.
 
 ## Captchas
 
-Sometimes PTC shows a captcha that a person has to solve. The extension brings
-the login tab to the front; the Android app shows a notification. Solve it and
-the login continues.
+Sometimes PTC shows a captcha. A person must solve it.
+
+- The extension moves the login tab to the front.
+- The Android app shows a notification.
+
+Solve the captcha. The login then continues.
 
 ## Troubleshooting
 
-**The worker says disconnected / not connected.** Check, in this order:
+### The worker shows disconnected
 
-1. The helper is running: `docker ps` should list `poliswag-passport`.
-2. The helper address is right, and uses the server's IP, not `127.0.0.1`.
-3. The worker token is exactly the `WORKER_TOKEN` you started the helper with.
-4. Port `5090` on the server is reachable from the worker's device (firewall).
+Do these checks in this sequence:
 
-The control tab and the Android app both say which of these is the likely cause.
+1. Make sure that the helper runs. `docker ps` must show `poliswag-passport`.
+2. Make sure that the helper address is correct. It must use the server's IP
+   address, not `127.0.0.1`.
+3. Make sure that the worker token is the same as the helper's `WORKER_TOKEN`.
+4. Make sure that the worker's device can reach port `5090` on the server. Check
+   the firewall.
 
-**Dragonite can't connect.** Check that `remote_auth_url` points at the helper
-and that Dragonite can reach port `5090`. This should print `"status":"OK"`:
+The control tab and the Android app show the most likely cause.
 
-```bash
-curl http://<server-ip>:5090/health
-```
+### Dragonite cannot connect
 
-It also shows how many workers are connected.
+1. Make sure that `remote_auth_url` has the helper's address.
+2. Make sure that Dragonite can reach port `5090`. Run this command on the
+   Dragonite machine:
 
-**The login page never fills in (extension).** Keep the control tab open and
-make sure the extension is allowed to access `access.pokemon.com`.
+   ```bash
+   curl http://<server-ip>:5090/health
+   ```
 
-**Logins time out.** With no worker connected, a login waits until one connects
-or 10 minutes pass. Check that a worker is connected.
+   The result must show `"status":"OK"`. It also shows the number of connected
+   workers.
 
-## Using it away from home (Tailscale)
+### The extension does not fill in the login page
 
-Workers do not have to be on the same network as the helper. The easy way is a
-private VPN such as [Tailscale](https://tailscale.com) (WireGuard or ZeroTier
-work the same way):
+1. Keep the control tab open.
+2. Make sure that the extension has access to `access.pokemon.com`.
 
-1. Install Tailscale on the server that runs the helper, and on the phone or PC
-   that runs the worker. Sign both in to the same account.
-2. In the worker, use the server's Tailscale address as the helper address, for
-   example `ws://100.101.102.103:5090/ws`. The Tailscale app shows each
-   device's `100.x.y.z` address.
+### Logins time out
 
-That is all. The worker now connects from anywhere: home Wi-Fi, mobile data, a
-friend's house. Tailscale encrypts the connection, so a plain `ws://` address
-is fine and no port has to be opened to the internet.
+When no worker is connected, a login waits for a worker for 10 minutes. Then it
+stops. Make sure that a worker is connected.
 
-This is handy with the Android app: carry the phone with you, and when PTC
-shows a captcha you get a notification and can solve it wherever you are. The
-logins then go out through the phone's own connection (for example mobile
-data), not through your home network.
+## Use it away from home (Tailscale)
 
-Firefox and Zen need a `wss://` address for anything except `127.0.0.1`. With
-Tailscale you can get one by running `tailscale serve --bg 5090` on the server
-and using `wss://<server-name>.<your-tailnet>.ts.net/ws`.
+The worker and the helper can be on different networks. The easy method is a
+private VPN such as [Tailscale](https://tailscale.com). WireGuard and ZeroTier
+also work.
 
-> [!WARNING]
-> Logins contain PTC passwords. A `ws://` address sends them unencrypted, so use
-> it only on your own network or over a VPN like Tailscale. Never open port
-> `5090` to the internet as it is. Without a VPN, put a reverse proxy with HTTPS
-> in front of the helper and use a `wss://` address.
+1. Install Tailscale on the server that runs the helper.
+2. Install Tailscale on the phone or PC that runs the worker.
+3. Sign in to the same account on the two devices.
+4. In the worker, use the server's Tailscale address as the helper address.
+   Example: `ws://100.101.102.103:5090/ws`. The Tailscale app shows the
+   `100.x.y.z` address of each device.
+
+The worker can now connect from all locations: home Wi-Fi, mobile data, a different
+house. Tailscale encrypts the connection. Thus a `ws://` address is safe, and you do
+not open a port to the internet.
+
+This is useful with the Android app. Keep the phone with you. When PTC shows a
+captcha, you get a notification and you can solve it immediately. The logins go
+through the phone's own connection (for example mobile data), not through your home
+network.
+
+Firefox and Zen need a `wss://` address for all addresses other than `127.0.0.1`.
+To get one with Tailscale:
+
+1. On the server, run this command:
+
+   ```bash
+   tailscale serve --bg 5090
+   ```
+
+2. In the extension, use `wss://<server-name>.<your-tailnet>.ts.net/ws`.
 
 ## When PTC blocks your connection
 
-PTC's bot check sometimes blocks a whole internet connection. The login page
-then shows an error (often "Error 15") instead of the login form, and every
-login from that connection fails, whatever worker you use.
+Sometimes PTC's bot check blocks a full internet connection. Then:
 
-- **Android app:** put the phone on another connection (mobile data usually
-  works), or add proxies in the app. See
+- The login page shows an error (often "Error 15") in place of the login form.
+- All logins from that connection fail, with all workers.
+
+To correct this:
+
+- **Android app:** Put the phone on a different connection. Mobile data usually
+  works. Or add proxies in the app. See
   [`android/README.md`](android/README.md#proxies-optional).
-- **Browser extension:** it uses your browser's connection. Use a browser that
-  goes out through a connection PTC accepts.
-
-## What has been tested
-
-With real PTC logins, against a real Dragonite:
-
-- The browser extension in Chrome, connected to the Docker helper.
-- The Android app on a real phone, connected to the Docker helper, with logins
-  going through a proxy. It also reconnected by itself after a reboot.
-
-Not yet seen with a real login: solving a captcha in the Android app, and the
-Android app without a proxy.
+- **Browser extension:** The extension uses the browser's connection. Use a
+  browser on a connection that PTC accepts.
 
 ---
 
 ## Optional: run the helper without Docker
 
-The helper is also available as a single program (a Go binary) on the Releases
-page. Use it if you would rather run everything on your browser PC, with no
-Docker and no token: the extension on the same PC connects by itself.
+The helper is also available as one program (a Go binary) on the Releases page.
+With it, all parts can run on your browser PC. You do not need Docker or a token.
+The extension on the same PC connects automatically.
 
 ```text
 Dragonite  ->  helper program on your PC (port 5090)  <-  extension in your browser
 ```
 
-1. Download and extract the archive for your system, open a terminal in that
-   folder, and start it:
+1. Download the archive for your system.
+2. Extract the archive.
+3. Open a terminal in that folder.
+4. Start the helper:
 
    ```bash
    ./poliswag-passport chrome          # Windows: .\poliswag-passport.exe chrome
    ```
 
-   For Firefox/Zen use `./poliswag-passport firefox`, which also sets up the
-   local certificate those browsers need. Leave the terminal open; stop with
-   `Ctrl+C`.
+   For Firefox or Zen, use `./poliswag-passport firefox`. This command also makes
+   the local certificate that these browsers need.
 
-2. Install the extension as in [Option A](#option-a--browser-extension). Leave
-   the **Helper** panel empty: the control tab finds the helper on this PC and
-   says **connected**.
+   Keep the terminal open. To stop the helper, push `Ctrl+C`.
 
-3. Find this PC's address and point Dragonite at it:
+5. Install the extension. Use the procedure in
+   [Option A](#option-a-browser-extension). Do not fill in the **Helper** panel. The
+   control tab finds the helper on this PC and shows **connected**.
+6. Find the address of this PC:
 
    ```bash
    ./poliswag-passport doctor
    ```
+
+7. Add this to the Dragonite config:
 
    ```toml
    [auth.ptc]
    remote_auth_url = "http://<this-pc-ip>:5090/api/v1/login-code"
    ```
 
-Dragonite must be able to reach this PC on port `5090`. Pick one:
+Dragonite must reach this PC on port `5090`. Use one of these two methods:
 
-- **Open the port to the Dragonite machine only.** On Linux, if Dragonite is at
+- **Open the port to the Dragonite machine only.** On Linux, when Dragonite is at
   `192.168.1.50`:
 
   ```bash
   sudo ufw allow from 192.168.1.50 to any port 5090 proto tcp
   ```
 
-- **Or use an SSH tunnel, with no firewall change.** Run this on the browser PC,
-  then use `http://127.0.0.1:5090/api/v1/login-code` in Dragonite:
+- **Use an SSH tunnel.** This needs no firewall change. Run this command on the
+  browser PC:
 
   ```bash
   ssh -N -R 127.0.0.1:5090:127.0.0.1:5090 <user>@192.168.1.50
   ```
 
-**Firefox/Zen says disconnected although the helper runs.** Stop the helper, run
-`./poliswag-passport cert`, start it again and reload the control tab. The
-command creates a local certificate and tries to make Firefox trust it; if that
-fails it prints the certificate path so you can import it by hand.
+  Then use `http://127.0.0.1:5090/api/v1/login-code` in Dragonite.
 
-The program can also serve the Android app or an extension on another PC: set
-`WORKER_TOKEN` before starting it, and `./poliswag-passport doctor` lists the
-addresses to use.
+### Firefox or Zen shows disconnected, but the helper runs
 
-## For developers
+1. Stop the helper.
+2. Run `./poliswag-passport cert`.
+3. Start the helper again.
+4. Reload the control tab.
 
-### Settings
+The `cert` command makes a local certificate and tries to make Firefox trust it. If
+this fails, the command shows the path of the certificate. Then import the
+certificate manually.
 
-Settings are environment variables. `./poliswag-passport env` prints the current
+### Workers on other devices
+
+The program can also connect the Android app, or an extension on a different PC:
+
+1. Set `WORKER_TOKEN` before you start the program.
+2. Run `./poliswag-passport doctor`. It shows the addresses for the workers.
+
+## Settings
+
+The settings are environment variables. `./poliswag-passport env` shows the current
 values.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `WORKER_TOKEN` | not set | Password for workers on other machines. Required in Docker. |
-| `AUTH_SECRET` | not set | Optional password for Dragonite's side. If set, every login request must carry it in an `x-auth-secret` header. |
-| `HOST` | `0.0.0.0` | Network address the helper listens on. |
-| `PORT` | `5090` | Port the helper listens on. |
-| `JOB_TIMEOUT_MS` | `600000` | How long a login may take (10 minutes) before the helper gives up. |
+| `WORKER_TOKEN` | not set | The password for workers on other machines. Necessary in Docker. |
+| `AUTH_SECRET` | not set | An optional password for Dragonite. When you set it, each login request must have it in an `x-auth-secret` header. |
+| `HOST` | `0.0.0.0` | The network address that the helper listens on. |
+| `PORT` | `5090` | The port that the helper listens on. |
+| `JOB_TIMEOUT_MS` | `600000` | The maximum time for a login (10 minutes). After this time, the helper stops the login. |
 | `LOCAL_WORKERS` | `true` (`false` in Docker) | Lets the extension on the helper's own PC connect without the token. |
-| `UPDATE_CHECK` | `true` | Once a day the helper asks this project's GitHub release page for the newest version, logs it when it is newer, and tells the app and the extension so they can show a small "update available" notice. Set `false` to turn it off. |
+| `UPDATE_CHECK` | `true` | One time each day, the helper gets the newest version from this project's GitHub releases. When it is newer, the helper writes it in the log and tells the app and the extension. They then show an "update available" notice. Set `false` to stop the check. |
 | `TLS_KEY`, `TLS_CERT`, `WSS_PORT` | made by `cert` | Your own certificate for secure connections, and its port (`5443`). |
 
-Set `LOCAL_WORKERS=false` if anything on the helper's machine passes outside
-connections on to it (a reverse proxy, `socat`, an SSH tunnel to this port).
-Otherwise those connections would count as local and skip the token.
+> [!CAUTION]
+> Set `LOCAL_WORKERS=false` if a program on the helper's machine sends outside
+> connections to the helper: a reverse proxy, `socat`, or an SSH tunnel to this
+> port. If you do not, the helper sees these connections as local, and they connect
+> without the token.
 
-### Security notes
+## Security notes
 
-- Only workers can connect to the helper: the extension on the helper's own PC
-  (binary only), or anything that presents `WORKER_TOKEN`. Ordinary websites are
-  always refused.
-- Requests sent by a web browser are refused, so websites you visit cannot
-  submit login jobs. Job URLs must be `https://access.pokemon.com/...`.
-- Without `AUTH_SECRET`, anyone who can reach port `5090` can ask the helper for
-  PTC logins. Keep the port on a private network.
+- Only workers can connect to the helper:
+  - the extension on the helper's own PC (binary only)
+  - a device that gives the `WORKER_TOKEN`
 
-### Build from source
+  The helper always refuses ordinary websites.
+- The helper refuses requests from a web browser. Thus websites that you visit
+  cannot send login jobs. Job URLs must start with `https://access.pokemon.com/`.
+- Without `AUTH_SECRET`, all devices that can reach port `5090` can get PTC logins
+  from the helper. Keep the port on a private network.
 
-Needs Go, Node.js (extension tests) and JDK 17+ (Android app).
+## Contribute
 
-```bash
-(cd server && go test ./... && go build -o ../poliswag-passport)
-(cd server && docker build -t poliswag-passport .)
-(cd extension && node --test --test-force-exit test/*.js)
-(cd android && ./gradlew assembleDebug testDebugUnitTest)
-```
-
-Pushing a version tag (for example `v1.0.0`) makes GitHub build and publish the
-Docker image, the binaries, the extension zip and the APK.
-
-### Project layout
-
-```text
-server/      Helper (Go) and its Dockerfile
-extension/   Browser extension (worker)
-android/     Android app (worker)
-deploy/      Docker Compose example
-docs/        How helper and workers talk to each other
-```
-
-The messages between helper and workers are described in
-[`docs/worker-protocol.md`](docs/worker-protocol.md).
-
-Generated files (the binary, `dist/`, local cert/key files, `server/.env`) are
-git-ignored — don't commit them.
+To build Poliswag Passport from source, read [`CONTRIBUTING.md`](CONTRIBUTING.md).

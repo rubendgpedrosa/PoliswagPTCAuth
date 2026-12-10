@@ -1,104 +1,113 @@
-# Poliswag Passport — Android app
+# Poliswag Passport: Android app
 
-This app turns an Android phone or box into a **worker** for Poliswag Passport. The
-helper sends it PTC logins; the app does each login in a built-in browser and sends
-the login code back.
+This app makes an Android phone or box into a **worker** for Poliswag Passport.
 
-It runs in the background, so it can share a device with another app (for example a
-scanner device that is running the game).
+1. The helper sends PTC logins to the app.
+2. The app does each login in a built-in browser.
+3. The app sends the login code back to the helper.
+
+The app works in the background. Thus it can share a device with a different app,
+for example a scanner device that runs the game.
 
 ## What you need
 
-- An Android 8.0 or newer device.
-- A running Poliswag Passport helper with `WORKER_TOKEN` set. See the
+- A device with Android 8.0 or newer.
+- A helper that runs with `WORKER_TOKEN` set. See the
   [main README](../README.md#setup).
 - The APK from the project's **Releases** page.
 
 ## Setup
 
-1. Install the APK and open **Poliswag Passport**.
-2. Allow notifications when asked.
-3. Fill in the two boxes:
-   - **Helper address:** the helper's address, for example
-     `ws://192.168.1.10:5090/ws`.
-   - **Worker Token:** the same value as `WORKER_TOKEN` on the helper.
-4. Tap **Allow background page window** and switch on "Display over other apps".
-   This is optional but recommended (see below).
-5. Tap **Turn off battery saving for this app** so Android does not put the app to sleep.
-6. Tap **Start**.
-
-The status at the top should say **Connected**, with a green dot. That's it: leave the app alone and it does
-its job. A permanent notification shows that it is running.
-
-If it does not connect, the status says why (wrong token, helper not running,
-wrong address).
-
 > [!WARNING]
 > Logins contain PTC passwords. Use a `ws://` address only on your own network or
-> over a VPN such as Tailscale. Otherwise put the helper behind HTTPS and use a
-> `wss://` address.
+> through a VPN such as Tailscale. In other cases, put the helper behind HTTPS and
+> use a `wss://` address.
+
+1. Install the APK.
+2. Open **Poliswag Passport**.
+3. When the app asks, allow notifications.
+4. In **Helper address**, type the helper's address. Example:
+   `ws://192.168.1.10:5090/ws`.
+5. In **Worker Token**, type the helper's `WORKER_TOKEN`.
+6. Tap **Allow background page window**, then turn on "Display over other apps".
+   This step is optional, but we recommend it. See
+   [Good to know](#good-to-know).
+7. Tap **Turn off battery saving for this app**. This stops Android from putting
+   the app to sleep.
+8. Tap **Start**.
+
+The status at the top shows **Connected** with a green dot. You do not have to do
+more. A permanent notification shows that the app runs.
+
+If the app does not connect, the status shows the cause: an incorrect token, a
+helper that does not run, or an incorrect address.
 
 ## Take the phone with you (Tailscale)
 
-The phone does not have to stay at home. Install [Tailscale](https://tailscale.com)
-on the phone and on the server that runs the helper, sign both in to the same
-account, and use the server's Tailscale address as the helper address, for example
-`ws://100.101.102.103:5090/ws`.
+The phone can work away from home:
 
-The app then stays connected on mobile data or any Wi-Fi. When PTC shows a captcha
-you get the notification wherever you are and can solve it on the spot. Logins go
-out through the phone's own connection.
+1. Install [Tailscale](https://tailscale.com) on the phone.
+2. Install Tailscale on the server that runs the helper.
+3. Sign in to the same account on the two devices.
+4. In **Helper address**, use the server's Tailscale address. Example:
+   `ws://100.101.102.103:5090/ws`.
+
+The app then stays connected on mobile data and on all Wi-Fi networks. When PTC
+shows a captcha, you get the notification and can solve it immediately. The logins
+go through the phone's own connection.
 
 ## Good to know
 
-- **It restarts by itself.** After you tap **Start**, the app comes back on its own
-  after a reboot or an app update, until you tap **Stop**. Some phones (Xiaomi,
-  Samsung, OnePlus, Huawei) have their own "autostart" or battery setting that you
-  must also allow.
-- **One login at a time, unless you ask for more.** If several arrive together, they
-  wait in line. See [Several logins at once](#several-logins-at-once).
-- **Why the "background page window"?** With that permission, the login page lives
-  in a 1-pixel window in a corner of the screen. You will not notice it, and touches
-  still go to the app you are using. It makes the login page behave like a page in a
-  normal, open browser, which should mean fewer bot checks. Without the permission
-  the app still works, with the page fully hidden.
-- **Accounts never mix.** Before each login the app wipes the browser's cookies and
-  saved site data, so one account cannot end up signed in as another.
+- **The app restarts automatically.** After you tap **Start**, the app starts again
+  after a reboot or an app update. It stops only when you tap **Stop**. Some phones
+  (Xiaomi, Samsung, OnePlus, Huawei) have their own "autostart" or battery setting.
+  On these phones, also allow the app in that setting.
+- **One login at a time, if you do not change it.** When more logins come, they wait
+  in a queue. See [Several logins at the same time](#several-logins-at-the-same-time).
+- **The background page window.** With this permission, the login page is in a
+  1-pixel window in a corner of the screen. You do not see it. Your touches go to
+  the app that you use. The login page then operates like a page in a normal, open
+  browser. This can decrease the number of bot checks. Without the permission, the
+  app also works, but the page is fully hidden.
+- **Accounts do not mix.** Before each login, the app deletes the browser's cookies
+  and saved site data. Thus one account cannot sign in as a different account.
 - **The bot check remembers the device.** The app keeps only the cookies of the
-  site's bot check, and keeps a separate set for each proxy (and one for direct
-  logins). To the site, every proxy then looks like its own returning visitor. A set
-  is thrown away when a login through that proxy fails or is cancelled, so a block
-  picked up on one proxy never follows the device to another.
+  site's bot check. It keeps one set for each proxy, and one set for logins without
+  a proxy. Thus each proxy looks like a different returning visitor to the site.
+- **A block stays on its proxy.** When a login through a proxy fails or is
+  cancelled, the app deletes the cookies of that proxy. Thus a block on one proxy
+  does not go to a different proxy.
+- **Update notice.** When a newer version is available, a yellow line shows below
+  the app's name. Tap the line to open the download page. The app does not do this
+  check itself. The helper does the check one time each day and tells the app. The
+  notice does not show when:
+  - the helper's check is off (`UPDATE_CHECK=false`), or
+  - the helper is older than 1.2.0.
 
-- **Update notice.** When a newer version has been released, a yellow line under
-  the app's name says so; tap it to open the download page. The app does not check
-  by itself: the helper checks once a day and tells the app. Nothing shows if the
-  helper's check is turned off (`UPDATE_CHECK=false`) or the helper is older than 1.2.0.
+## If logins fail
 
-## If logins keep failing
-
-- **The page shows an error instead of the login form** (often "Error 15"): PTC's
-  bot check is blocking the connection the phone is using. Switch the phone to
-  another connection (mobile data usually works) or add proxies below.
-- **Some logins take longer** (around 15 seconds against the usual 5): that is the
-  bot check treating the phone as a new visitor. It happens on the first login
-  through each proxy, and on the one after a failed login.
+- **The page shows an error in place of the login form** (often "Error 15"). PTC's
+  bot check blocks the phone's connection. Put the phone on a different connection.
+  Mobile data usually works. Or add proxies (see below).
+- **Some logins are slower** (approximately 15 seconds, not the usual 5). The bot
+  check sees the phone as a new visitor. This occurs on the first login through each
+  proxy, and on the login after a failed login.
 
 ## Captchas
 
-Sometimes PTC shows a captcha or another bot check that a person has to solve.
+Sometimes PTC shows a captcha or a different bot check. A person must solve it.
 
 1. The app shows a notification: **PTC challenge needs attention**.
-2. Tap it (or tap **Open captcha to solve** in the app).
-3. Solve the captcha on screen.
+2. Tap the notification. You can also tap **Open captcha to solve** in the app.
+3. Solve the captcha on the screen.
 
-The screen closes by itself when the login finishes.
+The screen closes automatically when the login is complete.
 
 ## Proxies (optional)
 
-To send PTC logins through proxies, type them in the **Proxies** box, one per line.
-Each login uses the next proxy on the list that has room, in turn. Leave the box empty to connect
-directly.
+To send PTC logins through proxies, type them in the **Proxies** box. Type one
+proxy on each line. Each login uses the next proxy on the list. The app skips a
+proxy that rests after a failure. Keep the box empty to connect without a proxy.
 
 ```text
 host:port
@@ -107,93 +116,95 @@ user:pass@host:port
 socks5://host:port
 ```
 
-- A line without `http://`, `https://` or `socks5://` in front is treated as an HTTP
+- A line without `http://`, `https://` or `socks5://` at the start is an HTTP
   proxy.
-- A SOCKS5 proxy with a username and password does not work (Android does not
-  support it). Use an HTTP proxy, or a SOCKS5 proxy that allows your IP address.
-- If a proxy is down or rejects the password, that login fails. The app never
-  quietly connects without the proxy.
-- Only the PTC login goes through the proxy. The connection to the helper, and
-  every other app on the device, are not affected.
-- Proxies and the worker token are saved on the device without encryption.
+- A SOCKS5 proxy with a username and a password does not work. Android does not
+  support it. Use an HTTP proxy, or a SOCKS5 proxy that accepts your IP address.
+- If a proxy does not work or refuses the password, that login fails. The app never
+  connects without the proxy.
+- Only the PTC login goes through the proxy. The proxy does not change the
+  connection to the helper or the other apps on the device.
 
-## Several logins at once
+> [!CAUTION]
+> The app saves the proxies and the worker token on the device without encryption.
 
-The app can run logins side by side. These settings decide how. The first two keep
-the old behaviour until you change them:
+## Several logins at the same time
+
+Dragonite controls how many logins it sends and how fast. Two settings in the
+`[auth.ptc]` part of the Dragonite config do this:
+
+- `token_init_concurrency`: the number of logins at the same time
+- `token_init_interval_seconds`: the time between logins
+
+The app does the logins that it gets, up to its own limit. It uses the proxies in
+turn. It does not wait between logins.
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
-| Logins at once, in total | 1 to 100 | 1 | The most logins the phone runs at the same time. |
-| Logins at once per proxy or IP | 1 to 100 | 1 | How many of those may go through the same proxy. Without proxies, through the phone's own IP. |
-| Wait between logins on the same proxy or IP | 0 to 86400 s | 20 | The shortest time between the start of one login and the start of the next through the same proxy. |
-| Rest a proxy or IP after it fails | 0 to 1440 min | 10 | How long a proxy (or the phone's own connection) gets no logins after it failed to carry one. 0 turns it off. |
+| Logins at once, in total | 1 to 100 | 1 | The maximum number of logins that the phone does at the same time. |
+| Rest a proxy or IP after it fails | 0 to 1440 min | 10 | The time that a failed proxy (or the phone's own connection) gets no logins. 0 turns the rest off. |
 
-**Resting a failed proxy or IP.** A proxy fails when the login page cannot load
-through it (it is down, times out, or refuses its username/password). A login that
-PTC itself refuses does not count. The failed proxy rests for the set time while the
-others take its turns, and the log says when it rests and when it works again. If
-every proxy is resting, new logins are answered with an error at once, so Dragonite
-retries later, instead of waiting in line until a proxy comes back. Rests are forgotten
-when the worker stops.
+Set **Logins at once, in total** to the same number as Dragonite's
+`token_init_concurrency`.
 
 Examples:
 
-- 3 proxies, 1 per proxy, total 100: runs 3 at once, one on each proxy.
-- 3 proxies, 2 per proxy, total 4: runs 4 at once, never more than 2 on one proxy.
-- No proxies, 2 per IP, total 2: runs 2 at once from the phone's own connection.
-- 100 proxies, 1 per proxy, total 100: runs 100 at once, if the phone has the memory.
-- 100 proxies, 1 per proxy, total 8: runs 8 at once and takes the proxies in turn.
-- 1 proxy, wait 30: one login every 30 seconds at most.
+- Dragonite sends 10 at the same time. The total is 10. There are no proxies. The
+  phone does 10 logins at the same time through its own IP address.
+- Dragonite sends 10 at the same time. The total is 4. There are 3 proxies. The
+  phone does 4 logins at the same time and uses the proxies in turn. Thus one proxy
+  has two logins. The other logins wait in the app until a login is complete.
 
-Good to know:
+### Rest after a failure
 
-- The app never runs more than the proxies can take (proxies times "per proxy"). The
-  event log says so when the total you asked for is higher.
-- The app sets no limit of its own; the phone's memory does. Each login running at
-  the same time is a whole browser in a process of its own: count on roughly 150 MB
-  for each while it runs. Ask for more than the phone can hold and Android kills
-  some of them. On a phone that is also running a game, start with 2. The extra ones
-  are ended a minute after the last login finishes, which gives their memory back at
-  once; the next login starts them again in about a second.
-- **Memory: measured, then warned about.** At the end of every login the app
-  measures what that login's process holds, and writes it in the event log next to
-  the result ("SUCCESS in 19s, 140 MB"). It keeps the last 10 and plans with the
-  largest, plus 70 MB for the page's own process, which Android does not let the
-  app measure. Until the phone has run a login it uses 150 MB, which is what a login took on a
-  Redmi Note 4 (about 64 MB for the app and 63 MB for the page).
-- Under the settings one line shows the result: what one login takes on this phone,
-  what your numbers add up to, how much is free right now and how many logins at
-  once that leaves room for. When your numbers need more than is free, the line
-  turns yellow, and the same warning goes in the event log when you tap **Start**.
-  It only warns: the app still does what you set.
-- 100 is the length of the list of processes the app ships with, which Android needs
-  ahead of time. To build with more, change `MAX` in `Parallel.kt` and run
-  `python3 android/tools/gen_slots.py`.
-- If Android kills one of them for memory, that login fails with "login process
-  stopped" and the others carry on.
-- Logins that wait (for a free proxy, or for the wait time) still count against the
-  helper's time limit for a login, 10 minutes by default. A long wait with many
-  logins queued makes the last ones time out.
-- Two logins through one proxy share that proxy's bot-check cookies. If one of them
-  fails, the next login through that proxy starts as a new visitor.
-- When several logins need a captcha, each gets its own notification.
-- Needs Android 9 or newer. Older phones run one login at a time.
+A proxy fails when the login page does not load through it. Possible causes: the
+proxy does not work, is too slow, or refuses its username or password. When PTC
+refuses a login, the proxy does not fail.
 
-## Building it yourself
+- A failed proxy gets no logins for the set time. The other proxies do its logins.
+- The event log shows when a proxy starts to rest and when it works again.
+- When all proxies rest, the app sends an error for new logins immediately.
+  Dragonite then tries again later. The logins do not wait for a proxy.
+- When the worker stops, the app forgets the rests.
 
-You need JDK 17, 21 or 25.
+### Memory
 
-```bash
-cd android
-./gradlew assembleDebug testDebugUnitTest
-```
+The app has no limit of its own. The phone's memory is the limit.
 
-The APK ends up in `app/build/outputs/apk/debug/`.
+- Each login is a full browser in a separate process. Each login uses approximately
+  150 MB while it runs.
+- If you ask for more than the phone has, Android stops some logins. Such a login
+  fails with "login process stopped". The other logins continue.
+- On a phone that also runs a game, start with 2.
+- One minute after the last login is complete, the app stops the extra processes.
+  This gives their memory back. The next login starts them again in approximately
+  one second.
 
-The build copies `../extension/lib/pageLogic.js` into the app, so the browser
-extension and the Android app read the login page with the same code.
+The app measures the memory of each login:
 
-For a signed release build, set `POLISWAG_KEYSTORE_FILE`,
-`POLISWAG_KEYSTORE_PASSWORD`, `POLISWAG_KEY_ALIAS` and `POLISWAG_KEY_PASSWORD`, then
-run `./gradlew assembleRelease`.
+- After each login, the app writes the memory in the event log, next to the result.
+  Example: "SUCCESS in 19s, 140 MB".
+- The app keeps the last 10 measurements and uses the largest. It adds 70 MB for
+  the page's own process, because Android does not let the app measure that process.
+- Before the first login, the app uses 150 MB.
+
+A line below the settings shows:
+
+- the memory for one login on this phone
+- the memory for your total
+- the free memory now
+- the number of logins that the free memory can hold
+
+When your total needs more memory than is free, the line becomes yellow. The event
+log shows the same warning when you tap **Start**. The app only warns. It still
+uses your total.
+
+### Limits
+
+- Several logins at the same time need Android 9 or newer. On older phones, the app
+  does one login at a time.
+- A login that waits for a free place in the app also counts against the helper's
+  time limit (10 minutes by default). Keep Dragonite's concurrency near the total.
+- Two logins through one proxy share the bot-check cookies of that proxy. If one of
+  them fails, the next login through that proxy starts as a new visitor.
+- When more than one login needs a captcha, each login shows its own notification.

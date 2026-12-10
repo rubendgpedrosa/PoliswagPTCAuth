@@ -1,0 +1,60 @@
+# Contribute to Poliswag Passport
+
+## Project layout
+
+```text
+server/      Helper (Go) and its Dockerfile
+extension/   Browser extension (worker)
+android/     Android app (worker)
+deploy/      Docker Compose example
+docs/        How the helper and the workers communicate
+```
+
+[`docs/worker-protocol.md`](docs/worker-protocol.md) describes the messages
+between the helper and the workers.
+
+## Build from source
+
+You need:
+
+- Go, for the helper
+- Node.js, for the extension tests
+- JDK 17, 21 or 25, for the Android app
+
+```bash
+(cd server && go test ./... && go build -o ../poliswag-passport)
+(cd server && docker build -t poliswag-passport .)
+(cd extension && node --test --test-force-exit test/*.js)
+(cd android && ./gradlew assembleDebug testDebugUnitTest)
+```
+
+The debug APK is in `android/app/build/outputs/apk/debug/`.
+
+The Android build copies `extension/lib/pageLogic.js` into the app. Thus the
+browser extension and the Android app read the login page with the same code.
+
+Git ignores the generated files: the binary, `dist/`, local cert and key files, and
+`server/.env`. Do not commit them.
+
+## Signed Android release build
+
+1. Set `POLISWAG_KEYSTORE_FILE`, `POLISWAG_KEYSTORE_PASSWORD`,
+   `POLISWAG_KEY_ALIAS` and `POLISWAG_KEY_PASSWORD`.
+2. In `android/`, run `./gradlew assembleRelease`.
+
+## Change the maximum number of logins at the same time
+
+Android must know each login process before the app starts. Thus the app contains a
+list of processes. The list has 100 processes. To change this number:
+
+1. Change `MAX` in `android/app/src/main/java/com/poliswag/passport/Parallel.kt`.
+2. Run `python3 android/tools/gen_slots.py`.
+
+## Publish a release
+
+Push a version tag, for example `v1.0.0`. GitHub then builds and publishes:
+
+- the Docker image
+- the binaries
+- the extension zip
+- the APK
