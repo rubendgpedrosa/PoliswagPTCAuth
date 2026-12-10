@@ -175,7 +175,9 @@ const cancelledBeforeStart = new Set();
 const proxyApi = globalThis.browser && globalThis.browser.proxy ? globalThis.browser.proxy : chrome.proxy;
 const PER_TAB_PROXY = !!(proxyApi && proxyApi.onRequest);
 let proxyList = null; // parseList() of the helper's list, or null when it sent none
+let proxyListText = null;
 let proxyIndex = 0;
+let clearingChromeProxy = false;
 const tabRoutes = new Map(); // tabId -> route (null = own connection), Firefox only
 let chromeRoute = null; // the route Chrome's proxy setting points at now
 const waitingJobs = [];
@@ -186,6 +188,18 @@ function usingProxies() {
 
 // Chrome with proxies runs one login at a time; otherwise all start at once.
 function pumpJobs() {
+  if (!PER_TAB_PROXY && !usingProxies() && chromeRoute) {
+    // The list lost its proxies: let the running login end on its proxy, then give
+    // the PTC site its own connection back before logins run side by side again.
+    if (tabJobs.size + startingJobs.size > 0 || clearingChromeProxy) return;
+    clearingChromeProxy = true;
+    chrome.proxy.settings.clear({ scope: 'regular' }).catch(() => {}).finally(() => {
+      chromeRoute = null;
+      clearingChromeProxy = false;
+      pumpJobs();
+    });
+    return;
+  }
   while (waitingJobs.length) {
     if (usingProxies() && !PER_TAB_PROXY && (tabJobs.size + startingJobs.size) > 0) return;
     startJob(waitingJobs.shift()).finally(pumpJobs);
@@ -217,14 +231,14 @@ async function applyChromeProxy(route) {
 }
 
 function setProxyList(text) {
+  // The helper sends the list again on each connect: keep the rotation if it is the same.
+  if (text === proxyListText) return;
+  proxyListText = text;
   proxyList = proxies.parseList(text);
   proxyIndex = 0;
   const own = proxyList.local || !proxyList.proxies.length ? " + the browser's own connection" : '';
   log(`proxy list from the helper: ${proxyList.proxies.length} proxies${own}`);
   for (const err of proxyList.errors) log(`proxy list from the helper: ${err}`);
-  if (!PER_TAB_PROXY && !usingProxies() && chromeRoute) {
-    applyChromeProxy(null).catch(() => {});
-  }
   pumpJobs();
 }
 
@@ -830,6 +844,9 @@ async function start() {
   }
   applySettings(stored || {});
   if (!helper.local) log(`using ${describeHelper()}`);
+  // Chrome keeps the proxy setting after a crash or a restart. Start without it: a
+  // login only uses a proxy that the helper's list gives now.
+  if (!PER_TAB_PROXY && chrome.proxy) await chrome.proxy.settings.clear({ scope: 'regular' }).catch(() => {});
   setStatus(false);
   checkHelperHealth();
   connect();
