@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Poliswag Passport",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "Performs PTC logins in the real browser for Dragonite via Poliswag Passport.",
   "browser_specific_settings": {
     "gecko": {
