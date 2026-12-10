@@ -34,7 +34,7 @@ object Proxies {
      *   host:port:user:pass
      *   user:pass@host:port
      *   http://, https:// or socks5:// in front of any of the above
-     *   LOCAL: the device's own connection, as one more route (as in lork's list)
+     *   LOCAL: the device's own connection, as one more route
      * Blank lines and lines starting with # are skipped. Errors name the line number
      * only, never its text, because a line can hold a password.
      */
