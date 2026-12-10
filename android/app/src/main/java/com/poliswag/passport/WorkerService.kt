@@ -263,6 +263,16 @@ class WorkerService : Service(), SlotListener {
                 prefs.latestVersion = msg.latestVersion
                 WorkerState.updateLatestVersion(msg.latestVersion)
             }
+            is IncomingMessage.Proxies -> {
+                if (msg.text.trim() != prefs.proxies) {
+                    prefs.proxies = msg.text
+                    val list = Proxies.parseList(prefs.proxies)
+                    val own = if (list.local || list.proxies.isEmpty()) " + the phone's own connection" else ""
+                    WorkerState.log("proxy list from the helper: ${list.proxies.size} proxies$own")
+                    list.errors.forEach { WorkerState.log("proxy list from the helper: $it") }
+                    pumpQueue()
+                }
+            }
             null -> Unit
         }
     }
@@ -273,12 +283,12 @@ class WorkerService : Service(), SlotListener {
      */
     private fun prepareSlots() {
         if (slots.isNotEmpty()) return
-        val proxyCount = Proxies.parseList(prefs.proxies).proxies.size
+        val list = Proxies.parseList(prefs.proxies)
         val count = Parallel.slots(prefs.parallelLogins, Build.VERSION.SDK_INT)
         slots.add(LocalSlot(this, this))
         for (index in 1 until count) slots.add(RemoteSlot(this, index, this))
         if (count > 1) {
-            val routes = if (proxyCount == 0) "the phone's own IP" else "$proxyCount proxies in turn"
+            val routes = if (list.proxies.isEmpty()) "the phone's own IP" else "${list.routes.size} routes in turn"
             WorkerState.log("running up to $count logins at once, through $routes")
         }
         val memory = Parallel.memory(count, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
@@ -317,9 +327,10 @@ class WorkerService : Service(), SlotListener {
      */
     private fun pumpQueue() {
         if (isStopping || replaced) return
-        val proxies = Proxies.parseList(prefs.proxies).proxies
-        // With no proxies there is one route: the direct connection.
-        val choices: List<ProxyEntry?> = proxies.ifEmpty { listOf(null) }
+        val list = Proxies.parseList(prefs.proxies)
+        val proxies = list.proxies
+        // null is the direct connection: the only route with no proxies, or a LOCAL line.
+        val choices: List<ProxyEntry?> = list.routes
         val routes = choices.map { BotCheckCookies.routeOf(it) }
         // With every route resting, a waiting login would sit for up to the whole rest,
         // long past the caller's patience. Answer at once so it can try again later.

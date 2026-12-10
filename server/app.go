@@ -51,10 +51,14 @@ type App struct {
 	grace       time.Duration  // see defaultReconnectGrace
 	version     string         // this helper's own version
 	updates     *UpdateChecker // nil when the update check is turned off
+	proxiesPath string         // PROXIES_FILE, or empty
 
 	mu      sync.Mutex
 	workers map[string]*workerConn // connected workers by worker ID
 	owners  map[string]*workerConn // job ID -> connection it was dispatched on
+
+	proxies       string // last text read from proxiesPath
+	proxiesLoaded bool
 }
 
 type workerConn struct {
@@ -83,6 +87,9 @@ type AppOptions struct {
 	// Version is this helper's own version. Updates may be nil (check turned off).
 	Version string
 	Updates *UpdateChecker
+	// ProxiesPath is PROXIES_FILE: the proxy list the helper sends to its workers.
+	// Empty: each worker keeps its own list.
+	ProxiesPath string
 }
 
 func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.Logger, opts ...AppOptions) *App {
@@ -103,6 +110,7 @@ func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.L
 		localTrust:  !opt.NoLocalTrust,
 		version:     opt.Version,
 		updates:     opt.Updates,
+		proxiesPath: opt.ProxiesPath,
 		started:     time.Now(),
 		logger:      logger,
 		stats:       stats,
@@ -289,6 +297,10 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 	// Nothing to tell until the first check has answered; BroadcastInfo follows up.
 	if info := a.infoMessage(); info.LatestVersion != "" {
 		_ = wc.send(info)
+	}
+	// Before any job, so the first login already uses the helper's proxies.
+	if msg := a.proxiesFor(); msg != nil {
+		_ = wc.send(msg)
 	}
 	a.dispatch()
 

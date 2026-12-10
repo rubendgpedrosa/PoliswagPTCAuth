@@ -61,6 +61,7 @@ Helper → worker:
 {"type": "job", "id": "<uuid>", "username": "…", "password": "…", "url": "https://access.pokemon.com/…"}
 {"type": "cancel", "id": "<uuid>", "status": "TIMEOUT | CANCELLED | ERROR"}
 {"type": "info", "helper_version": "1.2.0", "latest_version": "1.3.0"}
+{"type": "proxies", "proxies": "LOCAL\nhttp://user:pass@host:port\n"}
 ```
 
 `info` tells the worker which versions exist, so it can show a notice when it is out
@@ -68,6 +69,13 @@ of date. The helper sends it when a worker connects (once it knows the newest
 release) and again when its daily check finds a new one. A worker compares
 `latest_version` with its own version and must ignore the message if it cannot. With
 `UPDATE_CHECK=false` the helper never sends it.
+
+`proxies` is the helper's proxy list (`PROXIES_FILE`), one proxy per line, in the
+same forms as the Android app's **Proxies** box. A `LOCAL` line is the worker's own
+connection. An empty list means the worker's own connection only. The worker replaces
+its own list with it. The helper sends it when a worker connects, before any job, and
+again when the file changes. Without `PROXIES_FILE` the helper never sends it. The
+list can hold proxy passwords: it goes only to workers that gave the token.
 
 - `url` is always `https://access.pokemon.com/…`. Workers must still check this
   and answer `ERROR` otherwise.

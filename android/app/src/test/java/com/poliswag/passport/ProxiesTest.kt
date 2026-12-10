@@ -38,5 +38,16 @@ class ProxiesTest {
     fun emptyTextMeansNoProxy() {
         val r = Proxies.parseList("  \n")
         assertTrue(r.proxies.isEmpty() && r.errors.isEmpty())
+        assertEquals(listOf<ProxyEntry?>(null), r.routes)
+    }
+
+    @Test
+    fun localLineAddsTheOwnConnectionInFront() {
+        val a = ProxyEntry("http", "a", 1)
+        assertEquals(listOf(null, a), Proxies.parseList("http://a:1\nlocal\n").routes)
+        // Without LOCAL, only the proxies.
+        assertEquals(listOf<ProxyEntry?>(a), Proxies.parseList("a:1").routes)
+        // LOCAL alone is the same as no proxies.
+        assertEquals(listOf<ProxyEntry?>(null), Proxies.parseList("LOCAL").routes)
     }
 }

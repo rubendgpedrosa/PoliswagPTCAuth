@@ -110,11 +110,17 @@ proxy on each line. Each login uses the next proxy on the list. The app skips a
 proxy that rests after a failure. Keep the box empty to connect without a proxy.
 
 ```text
+LOCAL
 host:port
 host:port:user:pass
 user:pass@host:port
 socks5://host:port
 ```
+
+- `LOCAL` is the phone's own connection. It takes its turn with the proxies.
+- If the helper has a proxy list (`PROXIES_FILE`), the helper sends it to the app.
+  The app then uses that list in place of the **Proxies** box. The event log shows
+  each new list.
 
 - A line without `http://`, `https://` or `socks5://` at the start is an HTTP
   proxy.

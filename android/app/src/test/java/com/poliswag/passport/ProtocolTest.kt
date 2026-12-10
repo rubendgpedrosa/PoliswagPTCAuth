@@ -39,10 +39,20 @@ class ProtocolTest {
     }
 
     @Test
+    fun parseIncoming_parsesProxiesMessage() {
+        assertEquals(
+            IncomingMessage.Proxies("LOCAL\nhttp://a:1\n"),
+            Protocol.parseIncoming("""{"type":"proxies","proxies":"LOCAL\nhttp://a:1\n"}""")
+        )
+        assertEquals(IncomingMessage.Proxies(""), Protocol.parseIncoming("""{"type":"proxies","proxies":""}"""))
+    }
+
+    @Test
     fun parseIncoming_returnsNullForInvalidOrUnknownMessages() {
         assertNull(Protocol.parseIncoming("not json"))
         assertNull(Protocol.parseIncoming("""{"type":"unknown","id":"1"}"""))
         assertNull(Protocol.parseIncoming("""{"type":"job"}"""))
+        assertNull(Protocol.parseIncoming("""{"type":"proxies"}"""))
     }
 
     @Test

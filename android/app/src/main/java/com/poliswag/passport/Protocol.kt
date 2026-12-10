@@ -21,6 +21,9 @@ sealed class IncomingMessage {
         val helperVersion: String,
         val latestVersion: String
     ) : IncomingMessage()
+
+    /** The helper's proxy list (PROXIES_FILE): replaces the worker's own. */
+    data class Proxies(val text: String) : IncomingMessage()
 }
 
 object Protocol {
@@ -54,6 +57,7 @@ object Protocol {
                 val status = obj.optString("status", "CANCELLED").ifEmpty { "CANCELLED" }
                 IncomingMessage.Cancel(id = id, status = status)
             }
+            "proxies" -> if (obj.has("proxies")) IncomingMessage.Proxies(obj.optString("proxies", "")) else null
             "info" -> IncomingMessage.Info(
                 helperVersion = obj.optString("helper_version", ""),
                 latestVersion = obj.optString("latest_version", "")

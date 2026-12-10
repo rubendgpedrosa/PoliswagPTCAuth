@@ -16,7 +16,14 @@ data class ProxyEntry(
     val hasCredentials: Boolean get() = username.isNotEmpty()
 }
 
-data class ProxyParseResult(val proxies: List<ProxyEntry>, val errors: List<String>)
+data class ProxyParseResult(val proxies: List<ProxyEntry>, val errors: List<String>, val local: Boolean = false) {
+    /**
+     * The routes for logins, in turn: null is the device's own connection. No proxies
+     * means only the own connection; a LOCAL line adds it in front of the proxies.
+     */
+    val routes: List<ProxyEntry?>
+        get() = if (proxies.isEmpty()) listOf(null) else (if (local) listOf(null) else emptyList<ProxyEntry?>()) + proxies
+}
 
 object Proxies {
     private val SCHEMES = setOf("http", "https", "socks5")
@@ -27,22 +34,28 @@ object Proxies {
      *   host:port:user:pass
      *   user:pass@host:port
      *   http://, https:// or socks5:// in front of any of the above
+     *   LOCAL: the device's own connection, as one more route (as in lork's list)
      * Blank lines and lines starting with # are skipped. Errors name the line number
      * only, never its text, because a line can hold a password.
      */
     fun parseList(text: String): ProxyParseResult {
         val proxies = mutableListOf<ProxyEntry>()
         val errors = mutableListOf<String>()
+        var local = false
         text.lines().forEachIndexed { index, rawLine ->
             val line = rawLine.trim()
             if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
+            if (line.equals("LOCAL", ignoreCase = true)) {
+                local = true
+                return@forEachIndexed
+            }
             try {
                 proxies.add(parseLine(line))
             } catch (e: IllegalArgumentException) {
                 errors.add("line ${index + 1}: ${e.message}")
             }
         }
-        return ProxyParseResult(proxies, errors)
+        return ProxyParseResult(proxies, errors, local)
     }
 
     fun parseLine(line: String): ProxyEntry {

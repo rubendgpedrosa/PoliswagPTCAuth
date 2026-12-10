@@ -38,6 +38,8 @@ type Config struct {
 	TLSKey      string
 	TLSCert     string
 	StatsFile   string
+	// ProxiesFile is the proxy list the helper sends to its workers (PROXIES_FILE).
+	ProxiesFile string
 }
 
 func main() {
@@ -117,6 +119,7 @@ Environment:
   WORKER_TOKEN=
   LOCAL_WORKERS=true
   UPDATE_CHECK=true
+  PROXIES_FILE=
   POLISWAG_STATE_DIR=
   TLS_KEY=
   TLS_CERT=`)
@@ -146,6 +149,7 @@ func loadConfig() Config {
 		TLSKey:       tlsKey,
 		TLSCert:      tlsCert,
 		StatsFile:    filepath.Join(stateDir, "stats.json"),
+		ProxiesFile:  os.Getenv("PROXIES_FILE"),
 	}
 }
 
@@ -164,7 +168,11 @@ func serve(cfg Config, logger *log.Logger) error {
 		NoLocalTrust: !cfg.LocalWorkers,
 		Version:      version,
 		Updates:      updates,
+		ProxiesPath:  cfg.ProxiesFile,
 	})
+	proxiesCtx, stopProxies := context.WithCancel(context.Background())
+	defer stopProxies()
+	go app.WatchProxies(proxiesCtx)
 	if updates != nil {
 		updateCtx, stopUpdates := context.WithCancel(context.Background())
 		defer stopUpdates()
@@ -304,6 +312,7 @@ func printEnv(cfg Config) {
 	fmt.Printf("WORKER_TOKEN=%s\n", setUnset(cfg.WorkerToken))
 	fmt.Printf("LOCAL_WORKERS=%t\n", cfg.LocalWorkers)
 	fmt.Printf("UPDATE_CHECK=%t\n", cfg.UpdateCheck)
+	fmt.Printf("PROXIES_FILE=%s\n", cfg.ProxiesFile)
 	fmt.Printf("POLISWAG_STATE_DIR=%s\n", cfg.StateDir)
 	fmt.Printf("TLS_KEY=%s\n", cfg.TLSKey)
 	fmt.Printf("TLS_CERT=%s\n", cfg.TLSCert)
