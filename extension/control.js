@@ -852,6 +852,16 @@ function captureCodeFromUrl(details) {
 chrome.webNavigation.onBeforeNavigate.addListener(captureCodeFromUrl);
 chrome.webNavigation.onCommitted.addListener(captureCodeFromUrl);
 
+// A page that does not load (dead proxy, refused proxy password, no connection) shows
+// the browser's own error page, and no content script runs there. Fail the job at
+// once: without this it waited for the helper's time limit.
+chrome.webNavigation.onErrorOccurred.addListener((details) => {
+  if (details.frameId !== 0 || !tabJobs.has(details.tabId)) return;
+  captureCodeFromUrl(details); // the redirect that carries the code may itself not load
+  if (!tabJobs.has(details.tabId) || !pageLogic.isLoadFailure(details.error, details.url)) return;
+  finishJob(details.tabId, { status: 'ERROR', reason: `page load error (${details.error})` });
+});
+
 // The request headers the page really sends. CDP hides Cookie and often Referer, so
 // this is the only trustworthy place to see Origin/Referer/Sec-Fetch on the submit.
 // Firefox rejects 'extraHeaders' and the listener would throw; Chrome needs it to show

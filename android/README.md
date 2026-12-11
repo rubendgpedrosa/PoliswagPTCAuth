@@ -112,9 +112,13 @@ host:port
 host:port:user:pass
 user:pass@host:port
 socks5://host:port
+ROTATING host:port:user:pass
 ```
 
 - `LOCAL` is the phone's own connection. It takes its turn with the proxies.
+- `ROTATING` before a proxy tells the app that the proxy changes its IP address
+  automatically. Use it for a provider that gives one address for many IP
+  addresses. A rotating proxy does not rest after a failure.
 - If the helper has a proxy list (`PROXIES_FILE`), the helper sends it to the app.
   The app then uses that list in place of the **Proxies** box. The event log shows
   each new list.
@@ -165,6 +169,8 @@ proxy does not work, is too slow, or refuses its username or password. When PTC
 refuses a login, the proxy does not fail.
 
 - A failed proxy gets no logins for the set time. The other proxies do its logins.
+- A proxy with `ROTATING` before it does not rest. Its next login gets a new IP
+  address.
 - The event log shows when a proxy starts to rest and when it works again.
 - When all proxies rest, the app sends an error for new logins immediately.
   Dragonite then tries again later. The logins do not wait for a proxy.

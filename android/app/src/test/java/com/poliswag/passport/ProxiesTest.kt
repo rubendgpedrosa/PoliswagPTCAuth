@@ -17,6 +17,17 @@ class ProxiesTest {
     }
 
     @Test
+    fun rotatingInFrontMarksTheProxy() {
+        assertEquals(
+            ProxyEntry("http", "gate.example.com", 7000, "user", "pass", rotating = true),
+            Proxies.parseLine("ROTATING gate.example.com:7000:user:pass")
+        )
+        assertTrue(Proxies.parseLine("rotating  socks5://h:1080").rotating)
+        assertEquals("http h:1 (rotating)", Proxies.parseLine("Rotating user:secret@h:1").label)
+        assertFalse(Proxies.parseLine("rotating.example.com:80").rotating)
+    }
+
+    @Test
     fun ruleAndLabelNeverContainCredentials() {
         val p = Proxies.parseLine("http://user:secret@host:8080")
         assertEquals("http://host:8080", p.rule)

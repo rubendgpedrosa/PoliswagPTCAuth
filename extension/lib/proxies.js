@@ -5,12 +5,16 @@
   'use strict';
 
   const SCHEMES = ['http', 'https', 'socks5'];
+  const ROTATING = /^rotating\s+/i;
 
   // Accepted forms: host:port, host:port:user:pass, user:pass@host:port, and any of
-  // these with http://, https:// or socks5:// in front. Errors never quote the line,
-  // because a line can hold a password.
+  // these with http://, https:// or socks5:// in front. ROTATING before a line marks
+  // a proxy that changes its IP by itself. Errors never quote the line, because a
+  // line can hold a password.
   function parseLine(raw) {
     let rest = String(raw).trim();
+    const rotating = ROTATING.test(rest);
+    if (rotating) rest = rest.replace(ROTATING, '');
     let scheme = 'http';
     const schemeEnd = rest.indexOf('://');
     if (schemeEnd >= 0) {
@@ -60,7 +64,9 @@
     if (scheme === 'socks5' && username) {
       throw new Error('socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5');
     }
-    return { scheme, host, port, username, password };
+    const proxy = { scheme, host, port, username, password };
+    if (rotating) proxy.rotating = true;
+    return proxy;
   }
 
   // Blank lines and # comments are skipped. LOCAL is the browser's own connection, as
@@ -92,7 +98,8 @@
 
   // Safe to log: no username or password.
   function label(proxy) {
-    return proxy ? `proxy ${proxy.scheme} ${hostPort(proxy)}` : "the browser's own connection";
+    if (!proxy) return "the browser's own connection";
+    return `proxy ${proxy.scheme} ${hostPort(proxy)}${proxy.rotating ? ' (rotating)' : ''}`;
   }
 
   // Chrome: a PAC script that sends only the PTC login site through the proxy, so the

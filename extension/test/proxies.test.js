@@ -11,6 +11,15 @@ test('parseLine reads every accepted form', () => {
   assert.deepStrictEqual(parseLine('u:p@[::1]:8080'), { scheme: 'http', host: '::1', port: 8080, username: 'u', password: 'p' });
 });
 
+test('ROTATING in front marks the proxy and keeps every form', () => {
+  assert.deepStrictEqual(parseLine('ROTATING gate.example.com:7000:user:pass'),
+    { scheme: 'http', host: 'gate.example.com', port: 7000, username: 'user', password: 'pass', rotating: true });
+  assert.strictEqual(parseLine('rotating  socks5://h:1080').scheme, 'socks5');
+  assert.strictEqual(label(parseLine('Rotating user:secret@h:1')), 'proxy http h:1 (rotating)');
+  assert.strictEqual(parseLine('rotating.example.com:80').rotating, undefined);
+  assert.strictEqual(parseList('ROTATING h:1').routes.length, 1);
+});
+
 test('parseList skips blanks, reports line numbers only, and reads LOCAL', () => {
   const r = parseList('\n# comment\nLOCAL\n1.2.3.4:8080\nuser:secret@nope\nftp://h:1\nsocks5://u:secret@h:1080\nh:99999\n');
   assert.strictEqual(r.proxies.length, 1);

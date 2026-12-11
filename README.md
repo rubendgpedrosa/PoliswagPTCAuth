@@ -272,7 +272,8 @@ helper, the extension uses the browser's own connection.
 
 1. Write the proxies in a text file, one proxy on each line. The forms are the same
    as in the Android app's **Proxies** box. A `LOCAL` line is the browser's own
-   connection.
+   connection. Write `ROTATING` before a proxy that changes its IP address
+   automatically.
 2. Give the file to the helper with the `PROXIES_FILE` setting (see
    [Settings](#settings)). In Docker, mount the file into the container.
 
@@ -289,6 +290,8 @@ login site goes through the proxy. The rest of the browser keeps its own connect
   or a SOCKS5 proxy that accepts your IP address.
 - In Chrome, the logins that wait for their turn count against the helper's time
   limit (10 minutes by default). Keep Dragonite's `token_init_concurrency` low.
+- If the login page does not load through a proxy, that login fails in some
+  seconds.
 - If the extension cannot set the proxy, that login fails. The extension never
   connects without the proxy. Example: a different extension controls the proxy
   setting.

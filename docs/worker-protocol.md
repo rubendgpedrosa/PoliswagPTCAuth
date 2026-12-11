@@ -72,7 +72,8 @@ release) and again when its daily check finds a new one. A worker compares
 
 `proxies` is the helper's proxy list (`PROXIES_FILE`), one proxy per line, in the
 same forms as the Android app's **Proxies** box. A `LOCAL` line is the worker's own
-connection. An empty list means the worker's own connection only. The worker replaces
+connection. `ROTATING` before a proxy marks a proxy that changes its IP address
+automatically. An empty list means the worker's own connection only. The worker replaces
 its own list with it. The helper sends it when a worker connects, before any job, and
 again when the file changes. Without `PROXIES_FILE` the helper never sends it. The
 list can hold proxy passwords: it goes only to workers that gave the token.

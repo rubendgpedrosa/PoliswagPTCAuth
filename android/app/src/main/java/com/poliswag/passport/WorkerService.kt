@@ -42,6 +42,7 @@ class WorkerService : Service(), SlotListener {
         val job: IncomingMessage.Job,
         val slot: LoginSlot,
         val route: String,
+        val rotating: Boolean,
         val startedAt: Long
     ) {
         var lastState: String? = null
@@ -355,7 +356,7 @@ class WorkerService : Service(), SlotListener {
         val via = if (proxy != null) " via proxy ${proxy.label}" else ""
         WorkerState.log("job ${Protocol.shortId(job.id)} for ${job.username} — starting$via")
 
-        active[job.id] = ActiveJob(job, slot, route, System.currentTimeMillis())
+        active[job.id] = ActiveJob(job, slot, route, proxy?.rotating == true, System.currentTimeMillis())
         slot.start(job, proxy)
     }
 
@@ -374,7 +375,7 @@ class WorkerService : Service(), SlotListener {
     override fun onSlotResult(slot: Int, result: JobResult) {
         val finished = active.remove(result.jobId) ?: return
         prefs.addLoginMemorySample(result.memoryMb)
-        noteRouteOutcome(finished.route, result)
+        noteRouteOutcome(finished, result)
         clearChallenge(finished)
 
         val payload = Protocol.serializeResult(
@@ -398,8 +399,11 @@ class WorkerService : Service(), SlotListener {
      * Rests a route whose proxy (or connection) failed; a login that got through it
      * ends any rest.
      */
-    private fun noteRouteOutcome(route: String, result: JobResult) {
+    private fun noteRouteOutcome(job: ActiveJob, result: JobResult) {
+        val route = job.route
         if (result.routeFailed) {
+            // The next login gets a new IP: a rest would only stop the logins.
+            if (job.rotating) return
             val minutes = prefs.proxyCooldownMinutes
             if (minutes <= 0) return
             coolUntilByRoute[route] = SystemClock.elapsedRealtime() + minutes * 60_000L

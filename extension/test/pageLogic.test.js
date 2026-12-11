@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { extractLoginCode, classifyPage, createStuckDetector } = require('../lib/pageLogic');
+const { extractLoginCode, classifyPage, createStuckDetector, isLoadFailure } = require('../lib/pageLogic');
 
 test('extractLoginCode pulls the code from a pokemongo redirect string', () => {
   const html = `<a href="pokemongo://state=abc,code=THE_CODE_123">continue</a>`;
@@ -136,4 +136,14 @@ test('classifyPage detects the login form by id/class markers (PTC two-step form
 
 test('classifyPage detects the consent checkbox #accept', () => {
   assert.strictEqual(classifyPage('<input id="accept" type="checkbox">', ''), 'consent');
+});
+
+test('isLoadFailure: a load error ends the login, an aborted load does not', () => {
+  assert.strictEqual(isLoadFailure('net::ERR_PROXY_CONNECTION_FAILED', 'https://access.pokemon.com/oauth2/auth'), true);
+  assert.strictEqual(isLoadFailure('net::ERR_TUNNEL_CONNECTION_FAILED', 'https://access.pokemon.com/login'), true);
+  assert.strictEqual(isLoadFailure('Error code 2152398861', 'https://access.pokemon.com/login'), true);
+  assert.strictEqual(isLoadFailure('net::ERR_ABORTED', 'https://access.pokemon.com/login'), false);
+  assert.strictEqual(isLoadFailure('NS_BINDING_ABORTED', 'https://access.pokemon.com/login'), false);
+  assert.strictEqual(isLoadFailure('Error code 2152398850', 'https://access.pokemon.com/login'), false);
+  assert.strictEqual(isLoadFailure('net::ERR_UNKNOWN_URL_SCHEME', 'pokemongo://state=s,code=c'), false);
 });

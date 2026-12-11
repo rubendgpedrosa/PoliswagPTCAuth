@@ -87,7 +87,15 @@
     };
   }
 
-  const api = { extractLoginCode, classifyPage, createStuckDetector };
+  // True when a main-frame load error ends the login: the proxy or the connection
+  // failed. An aborted load does not (a redirect or a reload replaced it), and the
+  // pokemongo:// link never loads in a browser. Firefox gives the abort as a number.
+  function isLoadFailure(error, url) {
+    if (/^pokemongo:/i.test(url || '')) return false;
+    return !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(error || '');
+  }
+
+  const api = { extractLoginCode, classifyPage, createStuckDetector, isLoadFailure };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;
 })(typeof self !== 'undefined' ? self : globalThis);

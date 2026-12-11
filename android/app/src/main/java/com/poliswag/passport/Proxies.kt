@@ -6,12 +6,14 @@ data class ProxyEntry(
     val host: String,
     val port: Int,
     val username: String = "",
-    val password: String = ""
+    val password: String = "",
+    /** The proxy changes its IP by itself: it never rests after a failure. */
+    val rotating: Boolean = false
 ) {
     val rule: String get() = "$scheme://${if (host.contains(':')) "[$host]" else host}:$port"
 
     /** Safe to show in logs: no username or password. */
-    val label: String get() = "$scheme $host:$port"
+    val label: String get() = "$scheme $host:$port${if (rotating) " (rotating)" else ""}"
 
     val hasCredentials: Boolean get() = username.isNotEmpty()
 }
@@ -27,6 +29,7 @@ data class ProxyParseResult(val proxies: List<ProxyEntry>, val errors: List<Stri
 
 object Proxies {
     private val SCHEMES = setOf("http", "https", "socks5")
+    private val ROTATING = Regex("^rotating\\s+", RegexOption.IGNORE_CASE)
 
     /**
      * Parses one proxy per line. Accepted forms:
@@ -34,6 +37,7 @@ object Proxies {
      *   host:port:user:pass
      *   user:pass@host:port
      *   http://, https:// or socks5:// in front of any of the above
+     *   ROTATING in front of any of the above: a proxy that changes its IP by itself
      *   LOCAL: the device's own connection, as one more route
      * Blank lines and lines starting with # are skipped. Errors name the line number
      * only, never its text, because a line can hold a password.
@@ -60,6 +64,8 @@ object Proxies {
 
     fun parseLine(line: String): ProxyEntry {
         var rest = line.trim()
+        val rotating = ROTATING.containsMatchIn(rest)
+        if (rotating) rest = rest.replace(ROTATING, "")
         var scheme = "http"
         val schemeEnd = rest.indexOf("://")
         if (schemeEnd >= 0) {
@@ -111,7 +117,7 @@ object Proxies {
         require(!(scheme == "socks5" && username.isNotEmpty())) {
             "socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5"
         }
-        return ProxyEntry(scheme, host, port, username, password)
+        return ProxyEntry(scheme, host, port, username, password, rotating)
     }
 
     const val DIRECT = "direct"
