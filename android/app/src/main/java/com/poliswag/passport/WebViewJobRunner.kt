@@ -323,7 +323,7 @@ class WebViewJobRunner(
                     finishWithResult(
                         Protocol.STATUS_ERROR,
                         null,
-                        "blocked by the bot check (HTTP $code)",
+                        Protocol.blockReason(code, errorResponse.responseHeaders.orEmpty()),
                         routeFailed = true
                     )
                 }
