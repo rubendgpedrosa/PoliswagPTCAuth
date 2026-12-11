@@ -112,6 +112,24 @@ object Protocol {
         return sb.toString()
     }
 
+    /**
+     * Names who refused a main-frame 403/429/503, from its headers. An Imperva edge
+     * block carries x-iinfo with B15 and a content-type without a charset; the PTC
+     * login answers through Imperva too, so x-iinfo alone proves nothing.
+     */
+    fun blockReason(code: Int, headers: Map<String, String>): String {
+        val h = headers.mapKeys { it.key.lowercase() }
+        val iinfo = h["x-iinfo"].orEmpty()
+        val type = h["content-type"].orEmpty()
+        return when {
+            code == 403 && Regex("\\bB15\\b").containsMatchIn(iinfo) && !type.contains("charset", ignoreCase = true) ->
+                "blocked by Imperva (HTTP 403): this IP is refused"
+            code == 403 && iinfo.isNotEmpty() ->
+                "refused by the PTC login (HTTP 403): check the account"
+            else -> "HTTP $code on the login"
+        }
+    }
+
     fun shortId(id: String?): String {
         return if (id.isNullOrEmpty()) "unknown" else id.take(8)
     }

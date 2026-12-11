@@ -56,9 +56,9 @@ android {
         applicationId = "com.poliswag.passport"
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
+        versionCode = 17
         // Release CI passes the git tag (without the leading "v").
-        versionName = System.getenv("POLISWAG_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.6.3"
+        versionName = System.getenv("POLISWAG_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.6.5"
     }
 
     if (hasReleaseSigning) {
