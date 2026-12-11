@@ -221,7 +221,18 @@ class WebViewJobRunner(
         wv.webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
                 val m = consoleMessage ?: return false
-                onLog("page console ${m.sourceId()}:${m.lineNumber()} [${m.messageLevel()}]: ${m.message()}")
+                // Known noise that shows on good logins too: the CSP inline-handler error,
+                // React hydration #418/#423 and the bot check script's bare "Error".
+                val msg = m.message()
+                if (msg.contains("script-src-attr") || msg.contains("React error #41") ||
+                    msg.contains("React error #423") || msg == "Error") return true
+                // Keep the query names, drop the values: login_challenge alone is about 2 KB a line.
+                val src = m.sourceId().let { u ->
+                    if ('?' !in u) u
+                    else u.substringBefore('?') + "?" + u.substringAfter('?').split('&')
+                        .joinToString("&") { it.substringBefore('=') + "=..." }
+                }
+                onLog("page console $src:${m.lineNumber()} [${m.messageLevel()}]: $msg")
                 return true
             }
         }
@@ -305,7 +316,10 @@ class WebViewJobRunner(
                 if (finished || !request.isForMainFrame) return
                 val code = errorResponse.statusCode
                 if (code == 403 || code == 429 || code == 503) {
-                    WorkerState.log("job ${Protocol.shortId(job.id)} — HTTP $code on ${request.method} ${request.url.path}")
+                    // The refusal's headers say who wrote it: Imperva sets x-iinfo/x-cdn, the origin does not.
+                    val picked = errorResponse.responseHeaders.orEmpty()
+                        .filterKeys { it.lowercase() in setOf("content-type", "content-length", "x-cdn", "x-iinfo", "server") }
+                    WorkerState.log("job ${Protocol.shortId(job.id)} — HTTP $code on ${request.method} ${request.url.path} headers: $picked")
                     finishWithResult(
                         Protocol.STATUS_ERROR,
                         null,
