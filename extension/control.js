@@ -6,6 +6,10 @@
 // Some Firefox-family profiles require wss from extension pages. The helper serves wss
 // after `poliswag-passport cert` creates cert files, or when TLS_KEY/TLS_CERT are set.
 const IS_FIREFOX_FAMILY = /\bFirefox\//.test(navigator.userAgent);
+// Trusted input goes through chrome.debugger: CDP input is dispatched by the browser
+// process, so the page sees isTrusted events. Chrome only (Firefox has no CDP), and
+// the "debugger" permission is optional, asked for when the setting is switched on.
+const CAN_TRUST_INPUT = !IS_FIREFOX_FAMILY && !!chrome.debugger;
 const LOCAL_WS_URLS = IS_FIREFOX_FAMILY
   ? ['wss://127.0.0.1:5443/ws', 'ws://127.0.0.1:5090/ws']
   : ['ws://127.0.0.1:5090/ws', 'wss://127.0.0.1:5443/ws'];
@@ -15,7 +19,7 @@ let wsUrlIdx = 0;
 // Connection settings. helper is the normalizeHelperUrl() result for the saved Helper URL
 // (local: true when it is empty). The token is only ever put into the WebSocket URL; it is
 // never logged or shown (the logged/displayed URL is the one without query parameters).
-const settings = { helperUrl: '', workerToken: '' };
+const settings = { helperUrl: '', workerToken: '', trustedInput: false };
 let helper = { ok: true, local: true };
 
 function wsUrls() {
@@ -74,6 +78,7 @@ const activeJobsEl = document.getElementById('activeJobs');
 const helperFormEl = document.getElementById('helperForm');
 const helperUrlInputEl = document.getElementById('helperUrlInput');
 const workerTokenInputEl = document.getElementById('workerTokenInput');
+const trustedInputEl = document.getElementById('trustedInput');
 const helperSettingsMsgEl = document.getElementById('helperSettingsMsg');
 const helperSettingsWarningEl = document.getElementById('helperSettingsWarning');
 const workerIdEl = document.getElementById('workerId');
@@ -247,9 +252,78 @@ async function openLoginTab(active) {
   return tab;
 }
 
+// -- Trusted input ------------------------------------------------------------
+// The debugger attaches to the login tab for the length of a job. Chrome shows an
+// infobar while it is attached, so it is released as soon as the tab closes.
+const debuggerTabs = new Set();
+const inputQueues = new Map();
+
+async function ensureDebugger(tabId) {
+  if (debuggerTabs.has(tabId)) return true;
+  try {
+    await chrome.debugger.attach({ tabId }, '1.3');
+    debuggerTabs.add(tabId);
+    return true;
+  } catch (err) {
+    log(`trusted input: could not attach the debugger (${err && err.message ? err.message : err})`);
+    return false;
+  }
+}
+
+function releaseDebugger(tabId) {
+  inputQueues.delete(tabId);
+  if (!debuggerTabs.delete(tabId)) return;
+  try {
+    chrome.debugger.detach({ tabId }).catch(() => {});
+  } catch {}
+}
+
+// One input sequence at a time per tab: the content script awaits each reply, and
+// typing at 40-140 ms per character arrives faster than a command round trip.
+function sendInput(tabId, commands) {
+  const run = async () => {
+    for (const command of commands) {
+      await chrome.debugger.sendCommand({ tabId }, command.method, command.params);
+    }
+    return { ok: true };
+  };
+  const queue = inputQueues.get(tabId) || Promise.resolve();
+  const next = queue
+    .then(run, run)
+    .catch((err) => ({ ok: false, error: String((err && err.message) || err) }));
+  inputQueues.set(tabId, next.then(() => {}, () => {}));
+  return next;
+}
+
+async function handleNativeInput(tabId, msg) {
+  if (!settings.trustedInput || !CAN_TRUST_INPUT) return { ok: false };
+  if (typeof cdpInput === 'undefined') {
+    log('trusted input: lib/cdpInput.js did not load, using page events');
+    return { ok: false };
+  }
+  if (!(await ensureDebugger(tabId))) return { ok: false };
+  let commands;
+  if (msg.op === 'tap') commands = cdpInput.tap(msg.x, msg.y);
+  else if (msg.op === 'type') commands = cdpInput.type(msg.text);
+  else if (msg.op === 'backspace') commands = cdpInput.backspace();
+  else return { ok: false };
+  return sendInput(tabId, commands);
+}
+
+if (CAN_TRUST_INPUT && chrome.debugger.onDetach) {
+  chrome.debugger.onDetach.addListener((source) => {
+    // Also fires when DevTools takes the tab, or the page navigates away.
+    if (source && source.tabId != null) {
+      debuggerTabs.delete(source.tabId);
+      inputQueues.delete(source.tabId);
+    }
+  });
+}
+
 // Closes the login tab (and its private window, if any). Returns a promise that
 // resolves when the window is really gone — the next login must wait for it.
 function closeLoginTab(tabId) {
+  releaseDebugger(tabId);
   const winId = tabWindows.get(tabId);
   tabWindows.delete(tabId);
   if (winId != null) {
@@ -784,11 +858,20 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
 // Messages from the content script running in the job tab.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = sender.tab && sender.tab.id;
+  // Asked once per page, before the first tap: is trusted input available here?
+  if (msg.type === 'native-status') {
+    sendResponse({ ok: !!(settings.trustedInput && CAN_TRUST_INPUT) });
+    return false;
+  }
   // Not our tab: stay silent. A second control tab answering "no job" first would
   // stop the tab that owns the job from ever sending the credentials.
   if (!tabId || !tabJobs.has(tabId)) return;
   const job = tabJobs.get(tabId);
 
+  if (msg.type === 'native') {
+    handleNativeInput(tabId, msg).then(sendResponse);
+    return true;
+  }
   if (msg.type === 'need-credentials') {
     sendResponse({ job: true, username: job.username, password: job.password });
     return true;
@@ -904,6 +987,11 @@ function reconnectNow() {
 function applySettings(stored) {
   settings.helperUrl = typeof stored.helperUrl === 'string' ? stored.helperUrl : '';
   settings.workerToken = typeof stored.workerToken === 'string' ? stored.workerToken : '';
+  settings.trustedInput = stored.trustedInput === true && CAN_TRUST_INPUT;
+  if (trustedInputEl) {
+    trustedInputEl.checked = settings.trustedInput;
+    trustedInputEl.disabled = !CAN_TRUST_INPUT;
+  }
   helper = helperUrl.normalizeHelperUrl(settings.helperUrl);
   helperUrlInputEl.value = settings.helperUrl;
   workerTokenInputEl.value = settings.workerToken;
@@ -940,6 +1028,22 @@ helperFormEl.addEventListener('submit', async (ev) => {
   reconnectNow();
 });
 
+if (trustedInputEl) {
+  trustedInputEl.addEventListener('change', async () => {
+    const want = trustedInputEl.checked;
+    if (want && !CAN_TRUST_INPUT) {
+      trustedInputEl.checked = false;
+      log('trusted input needs Chrome: Firefox has no CDP input');
+      return;
+    }
+    settings.trustedInput = trustedInputEl.checked;
+    try {
+      await chrome.storage.local.set({ trustedInput: settings.trustedInput });
+    } catch {}
+    log(`trusted input ${settings.trustedInput ? 'on: clicks and keys go through the debugger' : 'off'}`);
+  });
+}
+
 async function start() {
   workerIdEl.textContent = WORKER_ID;
   setStatus(false);
@@ -952,7 +1056,7 @@ async function start() {
   }
   let stored = {};
   try {
-    stored = await chrome.storage.local.get({ helperUrl: '', workerToken: '' });
+    stored = await chrome.storage.local.get({ helperUrl: '', workerToken: '', trustedInput: false });
   } catch (err) {
     log(`could not load helper settings, using the local helper: ${err && err.message ? err.message : err}`);
   }

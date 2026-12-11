@@ -19,7 +19,7 @@
     "128": "icons/icon-128.png",
     "256": "icons/icon-256.png"
   },
-  "permissions": ["tabs", "notifications", "webNavigation", "storage", "proxy", "webRequest", "webRequestAuthProvider", "browsingData"],
+  "permissions": ["tabs", "notifications", "webNavigation", "storage", "proxy", "webRequest", "webRequestAuthProvider", "browsingData", "debugger"],
   "host_permissions": ["https://access.pokemon.com/*", "https://www.pokemongolive.com/*", "https://127.0.0.1/*", "http://127.0.0.1/*"],
   "background": {
     "service_worker": "background.js",

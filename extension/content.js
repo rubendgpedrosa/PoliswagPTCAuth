@@ -4,6 +4,40 @@
 const { classifyPage, extractLoginCode } = self.pageLogic;
 const sim = self.inputSim;
 
+// Trusted input over chrome.debugger. The control page attaches to this tab and sends
+// real pointer and key events through the browser, so the page sees isTrusted events —
+// something a page script cannot produce. Only installed when the user switched the
+// setting on and granted the debugger permission; otherwise inputSim keeps its
+// synthetic path, which is the best a script can do.
+function nativeRpc(payload) {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ type: 'native', ...payload }, (resp) => {
+        void chrome.runtime.lastError;
+        resolve(resp || { ok: false });
+      });
+    } catch {
+      resolve({ ok: false });
+    }
+  });
+}
+
+function enableNativeInput() {
+  if (self.poliswagNativeInput) return;
+  self.poliswagNativeInput = {
+    tap: (x, y) => nativeRpc({ op: 'tap', x, y }),
+    typeText: (ch) => nativeRpc({ op: 'type', text: ch }),
+    backspace: () => nativeRpc({ op: 'backspace' }),
+  };
+}
+
+try {
+  chrome.runtime.sendMessage({ type: 'native-status' }, (resp) => {
+    void chrome.runtime.lastError;
+    if (resp && resp.ok) enableNativeInput();
+  });
+} catch {}
+
 let credentials = null;
 let credentialsPromise = null;
 let done = false;

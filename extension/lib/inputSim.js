@@ -7,7 +7,9 @@
 // trusted input via WebView.dispatchTouchEvent/dispatchKeyEvent.
 //
 // Synthetic events dispatched from JavaScript are never isTrusted; on Android the
-// native path fixes that. Everywhere else this is the best a script can do.
+// native path fixes that through WebView.dispatchTouchEvent. The browser extension
+// supplies the same hook over chrome.debugger (lib/cdpInput.js), so its input is
+// trusted too. Without a hook this is the best a page script can do.
 (function (root) {
   'use strict';
 
@@ -276,12 +278,14 @@
     const put = async (ch) => {
       if (viaNative) {
         const before = (el.value || '').length;
-        d.native.typeText(ch);
-        // The key reaches the page through the app's main thread; the first one
-        // after focus can take a few hundred ms while the input connection opens.
-        for (let i = 0; i < 6; i++) {
-          await d.sleep(50);
-          if ((el.value || '').length > before) return;
+        const res = await d.native.typeText(ch);
+        if (!res || res.ok !== false) {
+          // The key reaches the page through the app's main thread; the first one
+          // after focus can take a few hundred ms while the input connection opens.
+          for (let i = 0; i < 6; i++) {
+            await d.sleep(50);
+            if ((el.value || '').length > before) return;
+          }
         }
         viaNative = false;
       }
@@ -292,7 +296,7 @@
     let expected = el.value || '';
     const del = async () => {
       if (viaNative) {
-        d.native.backspace();
+        await d.native.backspace();
         await d.sleep(50);
       }
       if ((el.value || '') !== expected) backspace(el, d);
@@ -349,9 +353,11 @@
     await scrollIntoReach(el, d);
     const p = elementPoint(el, d);
     if (d.native) {
-      d.native.tap(p.x, p.y);
+      const res = await d.native.tap(p.x, p.y);
       await humanDelay(30, 90, d);
-      return true;
+      // A tap the app or the debugger refused falls back to page events, so a dead
+      // click cannot stall the login.
+      if (!res || res.ok !== false) return true;
     }
     if (d.coarse) {
       pointerEvent(el, 'pointerdown', p, 'touch');

@@ -260,6 +260,27 @@
         font-size: 13px;
         padding: 6px 14px;
       }
+      .trusted-input {
+        display: flex;
+        align-items: flex-start;
+        gap: 9px;
+        padding: 12px 14px;
+        color: var(--muted);
+        font-size: 12px;
+        cursor: pointer;
+      }
+      .trusted-input input {
+        margin: 2px 0 0;
+        flex: 0 0 auto;
+        accent-color: var(--ok);
+      }
+      .trusted-input strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+      .trusted-input code {
+        color: var(--text);
+      }
       .settings-foot {
         padding: 0 14px 12px;
         color: var(--muted);
@@ -332,6 +353,19 @@
         </div>
       </section>
 
+      <section class="panel settings" aria-label="Input settings">
+        <h2>Input</h2>
+        <label class="trusted-input">
+          <input id="trustedInput" type="checkbox" />
+          <span>
+            <strong>Trusted input</strong> — send real clicks and keystrokes through
+            <code>chrome.debugger</code>. The page sees <code>isTrusted</code> events, which page
+            scripts cannot fake. Chrome shows a debugging infobar while a login runs, and DevTools
+            cannot be open on the login tab at the same time.
+          </span>
+        </label>
+      </section>
+
       <section class="grid" aria-label="Session statistics">
         <div class="metric">
           <div class="label">Total</div>
@@ -363,6 +397,7 @@
       </section>
     </main>
     <script src="lib/pageLogic.js"></script>
+    <script src="lib/cdpInput.js"></script>
     <script src="lib/helperUrl.js"></script>
     <script src="lib/version.js"></script>
     <script src="lib/proxies.js"></script>

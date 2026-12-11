@@ -296,6 +296,33 @@ test('tap scrolls an element below the fold into view before tapping', async () 
   assert.deepStrictEqual(taps, [[125, 310]]);
 });
 
+test('tap falls back to page events when the debugger refuses the native tap', async () => {
+  const el = fakeEl('button');
+  const native = {
+    tap: async () => ({ ok: false }),
+    typeText: async () => ({ ok: true }),
+    backspace: async () => ({ ok: true }),
+  };
+  assert.strictEqual(await sim.tap(el, { ...base, coarse: false, native }), true);
+  assert.ok(el.events.length > 0, 'synthetic sequence runs after a refused tap');
+  assert.strictEqual(el.clicks, 1, 'the button is still clicked');
+});
+
+test('typeInto falls back on the first char when native typing is refused', async () => {
+  const el = fakeEl();
+  const calls = [];
+  const native = {
+    tap: async () => ({ ok: true }),
+    typeText: async (t) => { calls.push(t); return { ok: false }; },
+    backspace: async () => ({ ok: true }),
+  };
+  await sim.typeInto(el, 'ab', { ...base, coarse: false, native });
+  // One refused try is enough: the rest of the word goes through page events.
+  assert.deepStrictEqual(calls, ['a']);
+  assert.strictEqual(el.value, 'ab');
+  assert.ok(T(el).includes('keydown'), 'page events run instead of waiting for native keys');
+});
+
 test('typeInto falls back to page events when native keys never reach the field', async () => {
   const el = fakeEl();
   const calls = [];
