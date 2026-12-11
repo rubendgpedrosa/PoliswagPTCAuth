@@ -38,7 +38,7 @@
   "content_scripts": [
     {
       "matches": ["https://access.pokemon.com/*"],
-      "js": ["lib/pageLogic.js", "lib/inputSim.js", "content.js"],
+      "js": ["lib/pageLogic.js", "lib/inputSim.js", "lib/diag.js", "content.js"],
       "run_at": "document_idle"
     }
   ]

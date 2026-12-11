@@ -46,8 +46,10 @@ test('classifyPage detects the other live Imperva block wordings', () => {
   assert.strictEqual(classifyPage('<html></html>', 'We apologize for the interruption'), 'challenge');
 });
 
-test('classifyPage does not call a person for a hard block', () => {
-  assert.strictEqual(classifyPage('<html></html>', 'Access denied. Error 15'), 'unknown');
+test('classifyPage marks the Imperva hard block and never calls a person for it', () => {
+  // Its own state, so the worker fails fast instead of waiting out the timeout, and
+  // no challenge notification is sent: nobody can solve Error 15.
+  assert.strictEqual(classifyPage('<html></html>', 'Access denied. Error 15'), 'blocked');
   assert.strictEqual(classifyPage('<html></html>', 'You have been blocked'), 'unknown');
 });
 
@@ -84,6 +86,16 @@ test('classifyPage detects the consent page', () => {
 
 test('classifyPage detects the login form', () => {
   assert.strictEqual(classifyPage('<input name="email"><input name="password" type="password">'), 'login');
+});
+
+test('classifyPage detects the Imperva hard block as blocked, not challenge', () => {
+  const html = '<h1>Access denied</h1><h2>Error 15</h2><p>This request was blocked by our security service</p><p>Incident ID: 4559</p>';
+  assert.strictEqual(pageLogic.classifyPage(html, 'Access denied Error 15 This request was blocked by our security service Incident ID: 4559'), 'blocked');
+});
+
+test('classifyPage does not treat ordinary error copy as a hard block', () => {
+  const html = '<p>Access denied</p><input name="email" type="email"><input name="password" type="password">';
+  assert.strictEqual(pageLogic.classifyPage(html, 'Access denied'), 'login');
 });
 
 test('classifyPage returns unknown for an unrecognized page', () => {

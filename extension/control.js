@@ -19,7 +19,7 @@ let wsUrlIdx = 0;
 // Connection settings. helper is the normalizeHelperUrl() result for the saved Helper URL
 // (local: true when it is empty). The token is only ever put into the WebSocket URL; it is
 // never logged or shown (the logged/displayed URL is the one without query parameters).
-const settings = { helperUrl: '', workerToken: '', trustedInput: false };
+const settings = { helperUrl: '', workerToken: '', trustedInput: false, manualLogin: false };
 let helper = { ok: true, local: true };
 
 function wsUrls() {
@@ -79,6 +79,7 @@ const helperFormEl = document.getElementById('helperForm');
 const helperUrlInputEl = document.getElementById('helperUrlInput');
 const workerTokenInputEl = document.getElementById('workerTokenInput');
 const trustedInputEl = document.getElementById('trustedInput');
+const manualLoginEl = document.getElementById('manualLogin');
 const helperSettingsMsgEl = document.getElementById('helperSettingsMsg');
 const helperSettingsWarningEl = document.getElementById('helperSettingsWarning');
 const workerIdEl = document.getElementById('workerId');
@@ -256,6 +257,8 @@ async function openLoginTab(active) {
 // The debugger attaches to the login tab for the length of a job. Chrome shows an
 // infobar while it is attached, so it is released as soon as the tab closes.
 const debuggerTabs = new Set();
+// tabId -> hash of the CSRF token in the form we filled, to compare with the cookie.
+const formTokens = new Map();
 const inputQueues = new Map();
 
 async function ensureDebugger(tabId) {
@@ -263,6 +266,7 @@ async function ensureDebugger(tabId) {
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     debuggerTabs.add(tabId);
+    log('trusted input: attached the debugger to the login tab');
     return true;
   } catch (err) {
     log(`trusted input: could not attach the debugger (${err && err.message ? err.message : err})`);
@@ -272,6 +276,7 @@ async function ensureDebugger(tabId) {
 
 function releaseDebugger(tabId) {
   inputQueues.delete(tabId);
+  formTokens.delete(tabId);
   if (!debuggerTabs.delete(tabId)) return;
   try {
     chrome.debugger.detach({ tabId }).catch(() => {});
@@ -700,7 +705,11 @@ async function startJob(job) {
   }
 
   const active = !IS_FIREFOX_FAMILY;
-  log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} profile`);
+  log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} profile`
+    + (settings.manualLogin ? ' — manual login: type the credentials in the window' : ''));
+  // The URL comes from Dragonite through the helper. It holds only single-use OAuth
+  // parameters, no credentials.
+  log(`job ${shortId(job.id)} — url: ${job.url}`);
   let tab;
   startingJobs.add(job.id);
   try {
@@ -843,6 +852,77 @@ function captureCodeFromUrl(details) {
 chrome.webNavigation.onBeforeNavigate.addListener(captureCodeFromUrl);
 chrome.webNavigation.onCommitted.addListener(captureCodeFromUrl);
 
+// The request headers the page really sends. CDP hides Cookie and often Referer, so
+// this is the only trustworthy place to see Origin/Referer/Sec-Fetch on the submit.
+// Firefox rejects 'extraHeaders' and the listener would throw; Chrome needs it to show
+// Origin, Referer and Cookie.
+const EXTRA_HEADERS = IS_FIREFOX_FAMILY ? [] : ['extraHeaders'];
+const WANTED_HEADERS = new Set([
+  'origin', 'referer', 'content-type', 'sec-fetch-site', 'sec-fetch-mode',
+  'sec-fetch-dest', 'accept', 'accept-language', 'user-agent', 'upgrade-insecure-requests',
+]);
+if (chrome.webRequest && chrome.webRequest.onBeforeSendHeaders) {
+  chrome.webRequest.onBeforeSendHeaders.addListener((details) => {
+    if (details.method !== 'POST' || !tabJobs.has(details.tabId)) return;
+    let path = details.url;
+    try { path = new URL(details.url).pathname; } catch {}
+    if (path !== '/login') return; // ignore the Imperva challenge POSTs
+    const picked = {};
+    let cookieHeader = '';
+    for (const h of details.requestHeaders || []) {
+      const name = (h.name || '').toLowerCase();
+      // The cookie header is read for the token comparison but never logged: it
+      // carries the session.
+      if (name === 'cookie') { cookieHeader = h.value || ''; continue; }
+      if (WANTED_HEADERS.has(name)) picked[name] = h.value;
+    }
+    const job = tabJobs.get(details.tabId);
+    log(`job ${job ? shortId(job.id) : '?'} — POST ${path} headers: ${JSON.stringify(picked)}`);
+    // Does the token in the form we filled match the _csrf cookie the browser sends?
+    diag.hash8(diag.cookieValue(cookieHeader, '_csrf')).then((cookieHash) => {
+      const fieldHash = formTokens.get(details.tabId) || '';
+      if (!cookieHash && !fieldHash) return;
+      const verdict = fieldHash && cookieHash
+        ? (fieldHash === cookieHash ? 'identical' : 'different (masked CSRF schemes differ by design)')
+        : 'incomplete';
+      log(`job ${job ? shortId(job.id) : '?'} — csrf fieldHash=${fieldHash || '-'} cookieHash=${cookieHash || '-'}: ${verdict}`);
+    });
+  }, { urls: ['https://access.pokemon.com/*'] }, ['requestHeaders', ...EXTRA_HEADERS]);
+}
+
+// Asks the block page for its text. A navigation that is already cancelled never
+// answers, so the caller always gets a promise that settles.
+function readBlockPage(tabId) {
+  return new Promise((resolve) => {
+    const deadline = Date.now() + 2500;
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const attempt = () => {
+      if (settled) return;
+      // A 403 challenge document may still be parsing, so keep asking until the
+      // content script is there or the deadline passes.
+      try {
+        chrome.tabs.sendMessage(tabId, { type: 'block-page-text' }, (resp) => {
+          void chrome.runtime.lastError;
+          const text = resp && typeof resp.text === 'string' ? resp.text.trim() : '';
+          const html = resp && typeof resp.html === 'string' ? resp.html.trim() : '';
+          if (text || html) { finish(text || ('html: ' + html)); return; }
+          if (Date.now() > deadline) { finish(''); return; }
+          setTimeout(attempt, 250);
+        });
+      } catch {
+        if (Date.now() > deadline) finish('');
+        else setTimeout(attempt, 250);
+      }
+    };
+    setTimeout(attempt, 300);
+  });
+}
+
 // A main-frame HTTP 403/429/503 from the login site is the bot check's hard block
 // page: nobody can solve it, so fail the job at once instead of waiting out the
 // server timeout.
@@ -850,15 +930,46 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
   chrome.webRequest.onCompleted.addListener((details) => {
     if (details.frameId !== 0 || !tabJobs.has(details.tabId)) return;
     if (details.statusCode === 403 || details.statusCode === 429 || details.statusCode === 503) {
-      finishJob(details.tabId, { status: 'ERROR', reason: `blocked by the bot check (HTTP ${details.statusCode})` });
+      const blockedTab = details.tabId;
+      const code = details.statusCode;
+      // The refusal's own headers say who wrote it: an edge block carries x-iinfo
+      // with B15 and no charset, an origin 403 usually does not.
+      const picked = {};
+      for (const h of details.responseHeaders || []) {
+        const name = (h.name || '').toLowerCase();
+        if (['content-type', 'content-length', 'x-cdn', 'x-iinfo', 'server'].includes(name)) picked[name] = h.value;
+      }
+      const blockedJob = tabJobs.get(blockedTab);
+      log(`job ${blockedJob ? shortId(blockedJob.id) : '?'} — HTTP ${code} headers: ${JSON.stringify(picked)}`);
+      // Read the page before closing it. The body names whoever refused the login —
+      // the WAF or the app — and the tab only lives a moment longer.
+      readBlockPage(blockedTab).then((text) => {
+        const job = tabJobs.get(blockedTab);
+        log(`job ${job ? shortId(job.id) : '?'} — block page: ${text || '(empty)'}`);
+        // Tell the two refusals apart: Imperva refusing this IP at the edge (Error 15
+        // or the challenge document, no login involved) versus the origin refusing
+        // the submitted login.
+        const edgeError15 = /error 15|blocked by our security service/i.test(text || '');
+        const edgeChallenge = /main-iframe|_incapsula_resource|content="noindex, nofollow"/i.test(text || '');
+        const reason = edgeError15
+          ? 'blocked by Imperva (Error 15): this IP is refused before the login'
+          : edgeChallenge
+            ? 'blocked by Imperva (challenge page): this IP is refused before the login'
+            : `blocked by the bot check (HTTP ${code})`;
+        finishJob(blockedTab, { status: 'ERROR', reason });
+      });
     }
-  }, { urls: ['https://access.pokemon.com/*'] });
+  }, { urls: ['https://access.pokemon.com/*'] }, ['responseHeaders', ...EXTRA_HEADERS]);
 }
 
 // Messages from the content script running in the job tab.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = sender.tab && sender.tab.id;
   // Asked once per page, before the first tap: is trusted input available here?
+  if (msg.type === 'job-mode') {
+    sendResponse({ manual: !!settings.manualLogin });
+    return false;
+  }
   if (msg.type === 'native-status') {
     sendResponse({ ok: !!(settings.trustedInput && CAN_TRUST_INPUT) });
     return false;
@@ -868,6 +979,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!tabId || !tabJobs.has(tabId)) return;
   const job = tabJobs.get(tabId);
 
+  if (msg.type === 'form-shape') {
+    formTokens.set(tabId, msg.csrf || '');
+    // The hashes and lengths are evidence, not a verdict: masked CSRF schemes store a
+    // different token in the form than in the cookie, and some UIs encrypt the
+    // challenge field, so "different" is not automatically a bug.
+    const challenge = msg.challengeMatchesUrl === true ? 'eq' : msg.challengeMatchesUrl === false ? 'ne' : '?';
+    log(`job ${shortId(job.id)} — form: ${msg.method || '?'} ${msg.action || '(same url)'} fields=${(msg.fields || []).join(',')}`
+      + ` csrfHash=${msg.csrf || '-'} csrfLen=${msg.csrfLen || 0} challenge=${challenge} (${msg.challengeLen || 0}/${msg.urlChallengeLen || 0})`);
+    return false;
+  }
   if (msg.type === 'native') {
     handleNativeInput(tabId, msg).then(sendResponse);
     return true;
@@ -992,6 +1113,8 @@ function applySettings(stored) {
     trustedInputEl.checked = settings.trustedInput;
     trustedInputEl.disabled = !CAN_TRUST_INPUT;
   }
+  settings.manualLogin = stored.manualLogin === true;
+  if (manualLoginEl) manualLoginEl.checked = settings.manualLogin;
   helper = helperUrl.normalizeHelperUrl(settings.helperUrl);
   helperUrlInputEl.value = settings.helperUrl;
   workerTokenInputEl.value = settings.workerToken;
@@ -1028,6 +1151,16 @@ helperFormEl.addEventListener('submit', async (ev) => {
   reconnectNow();
 });
 
+if (manualLoginEl) {
+  manualLoginEl.addEventListener('change', async () => {
+    settings.manualLogin = manualLoginEl.checked;
+    try {
+      await chrome.storage.local.set({ manualLogin: settings.manualLogin });
+    } catch {}
+    log(`manual login ${settings.manualLogin ? 'on: the window is opened and focused, you type the credentials' : 'off'}`);
+  });
+}
+
 if (trustedInputEl) {
   trustedInputEl.addEventListener('change', async () => {
     const want = trustedInputEl.checked;
@@ -1056,7 +1189,7 @@ async function start() {
   }
   let stored = {};
   try {
-    stored = await chrome.storage.local.get({ helperUrl: '', workerToken: '', trustedInput: false });
+    stored = await chrome.storage.local.get({ helperUrl: '', workerToken: '', trustedInput: false, manualLogin: false });
   } catch (err) {
     log(`could not load helper settings, using the local helper: ${err && err.message ? err.message : err}`);
   }

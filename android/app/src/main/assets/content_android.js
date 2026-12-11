@@ -135,6 +135,11 @@
           stopObserving();
           postToHost({ type: 'result', status: 'BANNED' });
           return;
+        case 'blocked':
+          // Imperva Error 15: nobody can clear it, so fail now instead of at the timeout.
+          stopObserving();
+          postToHost({ type: 'result', status: 'ERROR' });
+          return;
         case 'challenge':
           if (!challengeReported) {
             challengeReported = true;

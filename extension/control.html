@@ -364,6 +364,15 @@
             cannot be open on the login tab at the same time.
           </span>
         </label>
+        <label class="trusted-input">
+          <input id="manualLogin" type="checkbox" />
+          <span>
+            <strong>Manual login</strong> — open the login window, focus it and leave the form
+            alone so a person can type the credentials. The redirect is still watched, so the
+            login code goes back to Dragonite as usual. Use it to compare a human login with
+            the automated one on the same URL and route.
+          </span>
+        </label>
       </section>
 
       <section class="grid" aria-label="Session statistics">
@@ -398,6 +407,7 @@
     </main>
     <script src="lib/pageLogic.js"></script>
     <script src="lib/cdpInput.js"></script>
+    <script src="lib/diag.js"></script>
     <script src="lib/helperUrl.js"></script>
     <script src="lib/version.js"></script>
     <script src="lib/proxies.js"></script>

@@ -30,11 +30,22 @@
     'we apologize for the interruption',
   ];
 
+  // Imperva's hard block: "Access denied — Error 15 — This request was blocked by
+  // our security service", with an incident id. Nobody can solve it, so it must not
+  // be reported as a challenge that a person could clear.
+  // Only phrases unique to that page: "access denied" alone also appears in ordinary
+  // error copy, so it is deliberately not a marker.
+  const HARD_BLOCK_MARKERS = [
+    'error 15',
+    'blocked by our security service',
+  ];
+
   function classifyPage(html, visibleText) {
     const h = typeof html === 'string' ? html : '';
     const low = h.toLowerCase();
     const text = typeof visibleText === 'string' ? visibleText.toLowerCase() : low;
     if (extractLoginCode(h)) return 'success';
+    if (HARD_BLOCK_MARKERS.some((marker) => text.includes(marker))) return 'blocked';
     if (CHALLENGE_MARKERS.some((marker) => text.includes(marker))) return 'challenge';
     if (text.includes('your username or password is incorrect')) return 'invalid';
     if (text.includes('your account has been disabled')) return 'invalid';
