@@ -538,7 +538,7 @@ class WorkerService : Service(), SlotListener {
             "Worker Status",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Persistent status of the Poliswag Passport worker"
+            description = "Persistent status of the PoliswagPTCAuth worker"
         }
         val challengeChannel = NotificationChannel(
             CHANNEL_CHALLENGE,

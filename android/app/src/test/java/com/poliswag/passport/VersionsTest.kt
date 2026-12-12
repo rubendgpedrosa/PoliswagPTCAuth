@@ -18,7 +18,7 @@ class VersionsTest {
 
     @Test
     fun textThatIsNotAVersionIsNeverNewer() {
-        assertEquals(false, Versions.newer("Poliswag Passport", "1.0.0"))
+        assertEquals(false, Versions.newer("PoliswagPTCAuth", "1.0.0"))
         assertEquals(false, Versions.newer("", "1.0.0"))
         assertEquals(false, Versions.newer(null, "1.0.0"))
         assertEquals(false, Versions.newer("1.2.0", null))

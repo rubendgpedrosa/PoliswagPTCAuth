@@ -236,7 +236,7 @@ func serve(cfg Config, logger *log.Logger) error {
 }
 
 func doctor(cfg Config) {
-	fmt.Println("Poliswag Passport doctor")
+	fmt.Println("PoliswagPTCAuth doctor")
 	fmt.Println()
 	fmt.Println("Config:")
 	fmt.Printf("  host:      %s\n", cfg.Host)

@@ -24,7 +24,7 @@ func TestVersionNewer(t *testing.T) {
 		{"1.2.0", "v1.2.0", false},
 		{"1.2.0-beta", "1.2.0", false},
 		// Not versions: never an alarm.
-		{"Poliswag Passport", "1.0.0", false},
+		{"PoliswagPTCAuth", "1.0.0", false},
 		{"", "1.0.0", false},
 		{"1.2.0", "dev", false},
 		{"1.2.3.4", "1.0.0", false},
@@ -56,7 +56,7 @@ func TestUpdateCheckerReadsLatestRelease(t *testing.T) {
 	}
 
 	// A release whose tag is not a version (the project has one) is ignored.
-	tag = `{"tag_name":"Poliswag Passport"}`
+	tag = `{"tag_name":"PoliswagPTCAuth"}`
 	u.check(context.Background())
 	if u.Latest() != "1.3.0" || len(told) != 1 {
 		t.Fatalf("after a bad tag: latest = %q, told = %v", u.Latest(), told)

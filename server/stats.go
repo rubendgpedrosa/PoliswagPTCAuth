@@ -91,7 +91,7 @@ func defaultStateDir() string {
 	}
 	if runtime.GOOS == "windows" {
 		if dir := os.Getenv("LOCALAPPDATA"); dir != "" {
-			return filepath.Join(dir, "Poliswag Passport")
+			return filepath.Join(dir, "PoliswagPTCAuth")
 		}
 	}
 	if runtime.GOOS == "linux" {
@@ -103,7 +103,7 @@ func defaultStateDir() string {
 		}
 	}
 	if dir, err := os.UserConfigDir(); err == nil {
-		return filepath.Join(dir, "Poliswag Passport")
+		return filepath.Join(dir, "PoliswagPTCAuth")
 	}
 	return ""
 }

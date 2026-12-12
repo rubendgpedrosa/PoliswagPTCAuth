@@ -275,7 +275,7 @@ func printCertSetup(files certFiles, wssPort int, generated bool, trust firefoxT
 		fmt.Println("Close Firefox/Zen and rerun this command, or import the CA cert manually.")
 	}
 	fmt.Println()
-	fmt.Println("Start or restart Poliswag Passport after this. It will use these files automatically and listen on:")
+	fmt.Println("Start or restart PoliswagPTCAuth after this. It will use these files automatically and listen on:")
 	fmt.Printf("  wss://127.0.0.1:%d/ws\n", wssPort)
 	fmt.Println()
 	fmt.Println("To use different files, set TLS_KEY and TLS_CERT before starting the helper.")

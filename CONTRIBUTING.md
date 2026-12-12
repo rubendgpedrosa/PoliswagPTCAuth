@@ -1,4 +1,4 @@
-# Contribute to Poliswag Passport
+# Contribute to PoliswagPTCAuth
 
 ## Project layout
 

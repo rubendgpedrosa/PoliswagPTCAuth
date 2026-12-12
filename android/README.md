@@ -1,6 +1,6 @@
-# Poliswag Passport: Android app
+# PoliswagPTCAuth: Android app
 
-This app makes an Android phone or box into a **worker** for Poliswag Passport.
+This app makes an Android phone or box into a **worker** for PoliswagPTCAuth.
 
 1. The helper sends PTC logins to the app.
 2. The app does each login in a built-in browser.
@@ -24,7 +24,7 @@ for example a scanner device that runs the game.
 > use a `wss://` address.
 
 1. Install the APK.
-2. Open **Poliswag Passport**.
+2. Open **PoliswagPTCAuth**.
 3. When the app asks, allow notifications.
 4. In **Helper address**, type the helper's address. Example:
    `ws://192.168.1.10:5090/ws`.

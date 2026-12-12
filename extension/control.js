@@ -513,7 +513,7 @@ function renderConnectionWarning() {
   if (helperHealth === 'down') {
     setConnectionWarning({
       title: 'Helper not reachable',
-      text: 'Run Poliswag Passport before using Dragonite.',
+      text: 'Run PoliswagPTCAuth before using Dragonite.',
     });
     return;
   }
@@ -523,7 +523,7 @@ function renderConnectionWarning() {
       title: helperHealth === 'up' ? 'Certificate setup needed' : 'Server or certificate needed',
       text: helperHealth === 'up'
         ? 'The helper is running, but Firefox/Zen could not open a WebSocket. Restart it in Firefox mode.'
-        : 'Run Poliswag Passport in Firefox mode. If it is already running, stop it and start it again with this command.',
+        : 'Run PoliswagPTCAuth in Firefox mode. If it is already running, stop it and start it again with this command.',
       hint: 'Firefox/Zen may need a trusted local certificate for secure WebSocket connections.',
       command: RUN_COMMAND,
     });
@@ -542,8 +542,8 @@ function renderConnectionWarning() {
   setConnectionWarning({
     title: helperHealth === 'up' ? 'WebSocket disconnected' : 'Server disconnected',
     text: helperHealth === 'up'
-      ? 'The helper health check works, but the control tab is not connected. Reload this tab or restart Poliswag Passport.'
-      : 'Run Poliswag Passport before using Dragonite.',
+      ? 'The helper health check works, but the control tab is not connected. Reload this tab or restart PoliswagPTCAuth.'
+      : 'Run PoliswagPTCAuth before using Dragonite.',
   });
 }
 
@@ -659,7 +659,7 @@ function connect() {
     failedTransports.clear();
     helperHealth = 'up';
     setStatus(true);
-    log(`connected to Poliswag Passport (${url})`);
+    log(`connected to PoliswagPTCAuth (${url})`);
     flushPendingResults();
   };
   sock.onclose = (ev) => {

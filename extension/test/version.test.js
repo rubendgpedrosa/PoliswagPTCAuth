@@ -13,7 +13,7 @@ test('isNewer compares numbers, not text', () => {
 });
 
 test('text that is not a version is never newer', () => {
-  assert.strictEqual(isNewer('Poliswag Passport', '1.0.0'), false);
+  assert.strictEqual(isNewer('PoliswagPTCAuth', '1.0.0'), false);
   assert.strictEqual(isNewer('', '1.0.0'), false);
   assert.strictEqual(isNewer(undefined, '1.0.0'), false);
   assert.strictEqual(isNewer('1.2.0', null), false);

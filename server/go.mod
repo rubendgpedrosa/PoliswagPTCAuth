@@ -1,4 +1,4 @@
-module poliswag-auth-helper/server
+module poliswagptcauth/server
 
 go 1.22
 

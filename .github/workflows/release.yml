@@ -57,14 +57,14 @@ jobs:
         run: go test ./...
         working-directory: server
 
-      - name: Build Poliswag Passport
+      - name: Build PoliswagPTCAuth
         run: |
           mkdir -p ../dist
           CGO_ENABLED=0 GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} \
             go build -trimpath -ldflags="-s -w -X main.version=${GITHUB_REF_NAME#v}" -o ../dist/${{ matrix.binary }} .
         working-directory: server
 
-      - name: Package Poliswag Passport
+      - name: Package PoliswagPTCAuth
         run: |
           cd dist
           if [ "${{ matrix.archive }}" = "zip" ]; then
@@ -73,7 +73,7 @@ jobs:
             tar -czf "${{ matrix.name }}.tar.gz" "${{ matrix.binary }}"
           fi
 
-      - name: Upload Poliswag Passport artifact
+      - name: Upload PoliswagPTCAuth artifact
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
