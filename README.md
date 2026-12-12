@@ -4,6 +4,8 @@ PoliswagPTCAuth logs in to Pokémon Trainer Club (PTC) for Dragonite. It does ea
 login in a real browser that you control. PTC sees a normal browser, so its bot
 check does not block the login. It blocks server-side login tools.
 
+Ask questions and report problems on our Discord server: <https://discord.gg/T7GwuwB8U>.
+
 ## How it works
 
 PoliswagPTCAuth has two parts:
@@ -410,10 +412,6 @@ values.
   cannot send login jobs. Job URLs must start with `https://access.pokemon.com/`.
 - Without `AUTH_SECRET`, all devices that can reach port `5090` can get PTC logins
   from the helper. Keep the port on a private network.
-
-## Get help
-
-Ask questions and report problems on our Discord server: <https://discord.gg/T7GwuwB8U>.
 
 ## Contribute
 
