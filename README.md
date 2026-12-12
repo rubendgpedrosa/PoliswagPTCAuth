@@ -213,7 +213,7 @@ The control tab and the Android app show the most likely cause.
 
 ### Logins time out
 
-When no worker is connected, a login waits for a worker for 10 minutes. Then it
+When no worker is connected, a login waits for a worker for 70 seconds. Then it
 stops. Make sure that a worker is connected.
 
 ## Use it away from home (Tailscale)
@@ -289,7 +289,7 @@ login site goes through the proxy. The rest of the browser keeps its own connect
 - A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
   or a SOCKS5 proxy that accepts your IP address.
 - In Chrome, the logins that wait for their turn count against the helper's time
-  limit (10 minutes by default). Keep Dragonite's `token_init_concurrency` low.
+  limit (70 seconds by default). Keep Dragonite's `token_init_concurrency` low.
 - If the login page does not load through a proxy, that login fails in some
   seconds.
 - If the extension cannot set the proxy, that login fails. The extension never
@@ -385,7 +385,7 @@ values.
 | `AUTH_SECRET` | not set | An optional password for Dragonite. When you set it, each login request must have it in an `x-auth-secret` header. |
 | `HOST` | `0.0.0.0` | The network address that the helper listens on. |
 | `PORT` | `5090` | The port that the helper listens on. |
-| `JOB_TIMEOUT_MS` | `600000` | The maximum time for a login (10 minutes). After this time, the helper stops the login. |
+| `JOB_TIMEOUT_MS` | `70000` | The maximum time for a login (70 seconds). Dragonite stops a login after 60 seconds, so a longer limit has no effect. After this time, the helper stops the login. |
 | `LOCAL_WORKERS` | `true` (`false` in Docker) | Lets the extension on the helper's own PC connect without the token. |
 | `UPDATE_CHECK` | `true` | One time each day, the helper gets the newest version from this project's GitHub releases. When it is newer, the helper writes it in the log and tells the app and the extension. They then show an "update available" notice. Set `false` to stop the check. |
 | `PROXIES_FILE` | not set | A file with the proxy list for the workers, one proxy per line. A `LOCAL` line is the worker's own connection. The helper sends the list to each worker when it connects, and again within 30 seconds after the file changes. The workers then use this list in place of their own. |

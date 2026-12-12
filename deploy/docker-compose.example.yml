@@ -16,7 +16,7 @@ services:
       # Optional: if set, every login request must carry it in an x-auth-secret
       # header. Leave empty unless your Dragonite setup sends that header.
       AUTH_SECRET: ${AUTH_SECRET:-}
-      JOB_TIMEOUT_MS: "600000"
+      JOB_TIMEOUT_MS: "70000"
     volumes:
       - passport-data:/data
     # Logins contain PTC passwords: keep this port on a private network (LAN,

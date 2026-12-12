@@ -213,7 +213,7 @@ uses your total.
 - Several logins at the same time need Android 9 or newer. On older phones, the app
   does one login at a time.
 - A login that waits for a free place in the app also counts against the helper's
-  time limit (10 minutes by default). Keep Dragonite's concurrency near the total.
+  time limit (70 seconds by default). Keep Dragonite's concurrency near the total.
 - Every login starts with a fresh browser profile, so two logins through one proxy
   never share cookies or other state.
 - When more than one login needs a captcha, each login shows its own notification.
