@@ -34,6 +34,8 @@ data class WorkerSnapshot(
     val challengeSlots: List<Int>,
     /** The newest released version the helper knows of, or empty. */
     val latestVersion: String,
+    /** Today's login results (see [DailyTally]). */
+    val tally: AccountTally = AccountTally(),
     val logs: List<String>
 )
 
@@ -50,6 +52,7 @@ object WorkerState {
     private var queuedCount: Int = 0
     private var challengeSlots: List<Int> = emptyList()
     private var latestVersion: String = ""
+    private var tally: AccountTally = AccountTally()
     private val logEntries = ArrayDeque<String>(LOG_CAP)
 
     /** The captcha page of the login running in this process, for its ChallengeActivity. */
@@ -67,6 +70,7 @@ object WorkerState {
             queuedCount = queuedCount,
             challengeSlots = challengeSlots,
             latestVersion = latestVersion,
+            tally = tally,
             logs = logEntries.toList()
         )
     }
@@ -121,6 +125,14 @@ object WorkerState {
     fun updateLatestVersion(version: String) {
         val snap = synchronized(lock) {
             latestVersion = version
+            snapshotLocked()
+        }
+        notifyState(snap)
+    }
+
+    fun updateTally(value: AccountTally) {
+        val snap = synchronized(lock) {
+            tally = value
             snapshotLocked()
         }
         notifyState(snap)
@@ -192,6 +204,7 @@ object WorkerState {
             queuedCount = queuedCount,
             challengeSlots = challengeSlots,
             latestVersion = latestVersion,
+            tally = tally,
             logs = logEntries.toList()
         )
     }

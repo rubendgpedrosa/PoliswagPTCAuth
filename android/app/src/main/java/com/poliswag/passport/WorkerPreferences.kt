@@ -45,6 +45,13 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putInt(KEY_PROXY_COOLDOWN, value.coerceIn(0, Parallel.MAX_COOLDOWN_MINUTES)).apply()
         }
 
+    /** Opt-in: reuse the Imperva cookies of a route after a good login (see ImpervaCookies). */
+    var reuseImpervaCookies: Boolean
+        get() = prefs.getBoolean(KEY_REUSE_IMPERVA_COOKIES, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_REUSE_IMPERVA_COOKIES, value).apply()
+        }
+
     /** How many logins the user wants at once in total (see Parallel.slots for what is used). */
     var parallelLogins: Int
         get() = prefs.getInt(KEY_PARALLEL, 1).coerceIn(1, Parallel.MAX)
@@ -90,6 +97,9 @@ class WorkerPreferences(context: Context) {
             return generated
         }
 
+    /** Today's login results, persisted per local day (see [DailyTally]). */
+    val tally: DailyTally by lazy(LazyThreadSafetyMode.NONE) { DailyTally(prefs) }
+
     /**
      * Drops keys that older versions wrote and this one no longer reads. They can
      * hold cookie values, so remove them once instead of leaving them on disk.
@@ -110,6 +120,7 @@ class WorkerPreferences(context: Context) {
         private const val KEY_PROXIES = "proxies"
         private const val KEY_PROXY_INDEX = "proxy_index"
         private const val KEY_PARALLEL = "parallel_logins"
+        private const val KEY_REUSE_IMPERVA_COOKIES = "reuse_imperva_cookies"
         private const val KEY_PROXY_COOLDOWN = "proxy_cooldown_minutes"
         private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
         private const val KEY_LATEST_VERSION = "latest_version"

@@ -77,6 +77,21 @@ class UrlUtilsTest {
     }
 
     @Test
+    fun isHCaptchaRequest_matchesTheFrameAndNothingElse() {
+        // The frame PTC renders for a person, as it appears in the live frame tree.
+        assertTrue(
+            UrlUtils.isHCaptchaRequest(
+                "https://newassets.hcaptcha.com/captcha/v1/b6b44e85cc1eb53531ef9ca7730f920e5af63307/static/hcaptcha.html"
+            )
+        )
+        // The loader script on its own is not a check, and neither is any other host.
+        assertFalse(UrlUtils.isHCaptchaRequest("https://js.hcaptcha.com/1/api.js"))
+        assertFalse(UrlUtils.isHCaptchaRequest("https://hcaptcha.com.example.net/captcha/v1/x/static/hcaptcha.html"))
+        assertFalse(UrlUtils.isHCaptchaRequest("https://access.pokemon.com/login?login_challenge=abc"))
+        assertFalse(UrlUtils.isHCaptchaRequest(null))
+    }
+
+    @Test
     fun sanitizeUserAgent_stripsWvAndVersion4() {
         val defaultUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.122 Mobile Safari/537.36"
         val expected = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"

@@ -1,6 +1,5 @@
 package com.poliswag.passport
 
-import android.graphics.Typeface
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -38,16 +37,22 @@ open class ChallengeActivity : AppCompatActivity() {
             )
         }
 
-        val pad = (12 * resources.displayMetrics.density).toInt()
+        val pad = Ui.dp(this, Ui.GUTTER_DP)
         root.setBackgroundColor(Ui.BACKGROUND)
+        // A challenge has to be handled now: urgent, and in the display face so it reads
+        // from across the room on the one screen the person is called to. The hairline
+        // under it is the header's edge, not a box around the title.
         headerText = TextView(this).apply {
             text = "PTC challenge needs attention"
-            textSize = 15f
-            setTextColor(Ui.GOLD)
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(pad, pad, pad, pad)
+            textSize = Ui.TEXT_FIGURE_LG
+            setTextColor(Ui.URGENT)
+            typeface = Ui.display(this@ChallengeActivity)
+            letterSpacing = -0.02f
+            includeFontPadding = false
+            setPadding(pad, Ui.dp(this@ChallengeActivity, Ui.TOP_GUTTER_DP), pad, pad)
         }
         root.addView(headerText)
+        root.addView(Ui.hairline(this))
 
         webViewContainer = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(

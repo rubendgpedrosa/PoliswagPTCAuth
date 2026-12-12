@@ -126,7 +126,7 @@ func (e *updateStatusError) Error() string { return "unexpected answer " + strco
 
 // parseVersion reads "1.2.3" (a leading "v" and anything after "-" or "+" are
 // ignored). ok is false for text that is not a version, such as a tag named
-// "Poliswag Passport".
+// "PoliswagPTCAuth".
 func parseVersion(s string) (parts [3]int, ok bool) {
 	s = strings.TrimPrefix(strings.TrimSpace(s), "v")
 	if i := strings.IndexAny(s, "-+"); i >= 0 {

@@ -40,6 +40,17 @@
     'blocked by our security service',
   ];
 
+  // hCaptcha draws its widget and its challenge inside a cross-origin
+  // newassets.hcaptcha.com iframe, so none of its wording reaches visibleText or this
+  // document's HTML: a page carrying one cannot be recognised by text at all. What this
+  // document does hold is the frame's own src and the response field the form submits.
+  // The loader script (js.hcaptcha.com/1/api.js) carries neither, so these markers mean
+  // the widget itself is on the page.
+  const HCAPTCHA_MARKERS = [
+    'hcaptcha.html',
+    'h-captcha',
+  ];
+
   function classifyPage(html, visibleText) {
     const h = typeof html === 'string' ? html : '';
     const low = h.toLowerCase();
@@ -60,6 +71,10 @@
     // After the login checks: a login page can carry an id="accept" control (for
     // example a cookie banner), and the consent page has no username or password field.
     if (low.includes('allow_submit') || low.includes('id="accept"')) return 'consent';
+    // After the form checks, so a page we can still work is submitted (PTC puts the
+    // challenge after the submit). Reported as a challenge rather than unknown: a person
+    // can clear it, and unknown is what the stuck detector fails the login on.
+    if (HCAPTCHA_MARKERS.some((marker) => low.includes(marker))) return 'challenge';
     return 'unknown';
   }
 

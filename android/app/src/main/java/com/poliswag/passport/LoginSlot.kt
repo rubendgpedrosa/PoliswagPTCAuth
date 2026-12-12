@@ -45,6 +45,7 @@ class LocalSlot(
             context = context,
             job = job,
             proxy = proxy,
+            reuseImpervaCookies = WorkerPreferences(context).reuseImpervaCookies,
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 listener.onSlotResult(index, result)
@@ -114,7 +115,7 @@ class RemoteSlot(
 
     override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?) {
         jobId = job.id
-        val data = SlotMessages.startBundle(job, proxy)
+        val data = SlotMessages.startBundle(job, proxy, WorkerPreferences(context).reuseImpervaCookies)
         startData = data
         heardBack = false
         resent = false

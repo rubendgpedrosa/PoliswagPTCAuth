@@ -377,6 +377,9 @@ class WorkerService : Service(), SlotListener {
         prefs.addLoginMemorySample(result.memoryMb)
         noteRouteOutcome(finished, result)
         clearChallenge(finished)
+        // The main process sees every slot's result, local and remote: count it where it
+        // lands, not in each slot.
+        WorkerState.updateTally(prefs.tally.recordResult(result.status == Protocol.STATUS_SUCCESS))
 
         val payload = Protocol.serializeResult(
             id = result.jobId,
@@ -424,12 +427,14 @@ class WorkerService : Service(), SlotListener {
         val running = active[jobId] ?: return
         running.challenge = true
         publishChallenges()
+        WorkerState.updateTally(prefs.tally.recordChallenge())
         WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — challenge after ${formatElapsed(running.startedAt)}")
         try {
             webSocket?.send(Protocol.serializeChallenge(jobId))
         } catch (_: Exception) {
         }
         postChallengeNotification(slot, running.job.username)
+        openChallengeScreen(slot, jobId)
     }
 
     private fun clearChallenge(job: ActiveJob) {
@@ -538,7 +543,7 @@ class WorkerService : Service(), SlotListener {
             "Worker Status",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Persistent status of the Poliswag Passport worker"
+            description = "Persistent status of the PoliswagPTCAuth worker"
         }
         val challengeChannel = NotificationChannel(
             CHANNEL_CHALLENGE,
@@ -563,6 +568,7 @@ class WorkerService : Service(), SlotListener {
         )
         return NotificationCompat.Builder(this, CHANNEL_STATUS)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(Ui.ACCENT)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setOngoing(true)
@@ -576,19 +582,41 @@ class WorkerService : Service(), SlotListener {
         notificationManager.notify(STATUS_NOTIFICATION_ID, buildStatusNotification(text))
     }
 
-    /** One notification per slot: it opens the captcha screen in that slot's process. */
-    private fun postChallengeNotification(slot: Int, username: String) {
-        val challengeIntent = Intent(this, ChallengeScreens.forSlot(slot)).apply {
+    /** The captcha screen that lives in the same process as [slot]. */
+    private fun challengeScreenIntent(slot: Int): Intent =
+        Intent(this, ChallengeScreens.forSlot(slot)).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
+
+    /**
+     * Opens the captcha screen the moment a challenge arrives, instead of waiting for the
+     * notification to be noticed: the person is on a clock. A background activity start
+     * needs the "display over other apps" permission this app already asks for; when
+     * Android refuses, the log says so and the notification is still the way in.
+     */
+    private fun openChallengeScreen(slot: Int, jobId: String) {
+        try {
+            startActivity(challengeScreenIntent(slot))
+        } catch (_: Exception) {
+            WorkerState.log(
+                "job ${Protocol.shortId(jobId)} — could not open the captcha screen; tap the notification"
+            )
+        }
+    }
+
+    /** One notification per slot: a fallback way into the captcha screen. */
+    private fun postChallengeNotification(slot: Int, username: String) {
         val pendingIntent = PendingIntent.getActivity(
             this,
             1 + slot,
-            challengeIntent,
+            challengeScreenIntent(slot),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_CHALLENGE)
             .setSmallIcon(R.drawable.ic_notification)
+            // The same urgent tone the captcha screen uses, so the notification and the
+            // screen it opens read as one thing.
+            .setColor(Ui.URGENT)
             .setContentTitle("PTC challenge needs attention")
             .setContentText("Tap to solve captcha for $username")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

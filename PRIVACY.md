@@ -1,6 +1,6 @@
-# Poliswag Passport — Privacy Policy
+# PoliswagPTCAuth — Privacy Policy
 
-Poliswag Passport is a self-hosted helper. It runs entirely on the user's own
+PoliswagPTCAuth is a self-hosted helper. It runs entirely on the user's own
 machine and talks only to the user's own local helper process and to the
 official Pokémon Trainer Club login site.
 

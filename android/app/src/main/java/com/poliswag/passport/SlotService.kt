@@ -71,6 +71,7 @@ open class SlotService : Service() {
             context = this,
             job = job,
             proxy = SlotMessages.proxyFrom(data),
+            reuseImpervaCookies = SlotMessages.reuseCookiesFrom(data),
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 reply(SlotMessages.RESULT) { SlotMessages.putResult(this, result) }
@@ -150,9 +151,11 @@ object SlotMessages {
     private const val KEY_LAST_STATE = "last_state"
     private const val KEY_MEMORY_MB = "memory_mb"
     private const val KEY_ROUTE_FAILED = "route_failed"
+    private const val KEY_REUSE_COOKIES = "reuse_imperva_cookies"
 
-    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?) = Bundle().apply {
+    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?, reuseCookies: Boolean) = Bundle().apply {
         putString(KEY_JOB_ID, job.id)
+        putBoolean(KEY_REUSE_COOKIES, reuseCookies)
         putString(KEY_USERNAME, job.username)
         putString(KEY_PASSWORD, job.password)
         putString(KEY_URL, job.url)
@@ -165,6 +168,8 @@ object SlotMessages {
             putString(KEY_PROXY_PASS, proxy.password)
         }
     }
+
+    fun reuseCookiesFrom(data: Bundle) = data.getBoolean(KEY_REUSE_COOKIES)
 
     fun cancelBundle(jobId: String) = Bundle().apply { putString(KEY_JOB_ID, jobId) }
 

@@ -1,4 +1,4 @@
-# Poliswag Passport helper, to run next to Dragonite.
+# PoliswagPTCAuth helper, to run next to Dragonite.
 #
 # 1. Make a password for your workers:   openssl rand -hex 32
 # 2. Put it in a .env file next to this file:

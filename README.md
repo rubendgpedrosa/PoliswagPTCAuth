@@ -1,12 +1,12 @@
-# Poliswag Passport
+# PoliswagPTCAuth
 
-Poliswag Passport logs in to Pokémon Trainer Club (PTC) for Dragonite. It does each
+PoliswagPTCAuth logs in to Pokémon Trainer Club (PTC) for Dragonite. It does each
 login in a real browser that you control. PTC sees a normal browser, so its bot
 check does not block the login. It blocks server-side login tools.
 
 ## How it works
 
-Poliswag Passport has two parts:
+PoliswagPTCAuth has two parts:
 
 1. **The helper.** This is a small Docker container that runs next to Dragonite.
    Dragonite asks the helper for PTC logins.
@@ -115,7 +115,7 @@ Each worker needs these two values:
 4. Turn on **Developer mode** (top right).
 5. Click **Load unpacked**.
 6. Select the unzipped `extension` folder.
-   The **Poliswag Passport** control tab opens. If it does not open, click the
+   The **PoliswagPTCAuth** control tab opens. If it does not open, click the
    extension's toolbar icon.
 7. In the **Helper** panel, type the helper address and the worker token.
 8. Click **Save**.
@@ -411,4 +411,4 @@ values.
 
 ## Contribute
 
-To build Poliswag Passport from source, read [`CONTRIBUTING.md`](CONTRIBUTING.md).
+To build PoliswagPTCAuth from source, read [`CONTRIBUTING.md`](CONTRIBUTING.md).

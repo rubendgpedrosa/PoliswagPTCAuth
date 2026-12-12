@@ -1,22 +1,17 @@
 package com.poliswag.passport
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
-import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -25,50 +20,46 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.widget.NestedScrollView
 
+/**
+ * The console: what the worker is doing, what it has done today, and what it said.
+ *
+ * One screen of three blocks in a fixed order — status, the day's accounts, the log —
+ * with the way into Settings in the header and nothing configurable on the page. The
+ * status block keeps its one big figure and one action row so that the strip and several
+ * log lines are always on the first screen; the log takes whatever height is left and
+ * scrolls inside itself.
+ */
 class MainActivity : AppCompatActivity() {
     private lateinit var prefs: WorkerPreferences
-    private lateinit var urlInput: EditText
-    private lateinit var tokenInput: EditText
-    private lateinit var proxiesInput: EditText
-    private lateinit var parallelInput: EditText
-    private lateinit var proxyCooldownInput: EditText
-    private lateinit var memoryText: TextView
+
     private lateinit var updateText: TextView
-    private lateinit var overlayButton: Button
-    private lateinit var workerIdText: TextView
     private lateinit var statusText: TextView
     private lateinit var statusDot: View
     private lateinit var statusDetailText: TextView
     private lateinit var jobInfoText: TextView
     private lateinit var startStopButton: Button
-    private lateinit var batteryButton: Button
     private lateinit var openChallengeButton: Button
+
+    private lateinit var tallyTotal: TextView
+    private lateinit var tallyDone: TextView
+    private lateinit var tallyFailed: TextView
+    private lateinit var tallyChallenged: TextView
+
+    private lateinit var logArea: Ui.LogWell
+    private lateinit var logWell: NestedScrollView
+    private lateinit var logEmpty: TextView
     private lateinit var logText: TextView
 
     private var isRunning = false
-
-    private val stateListener: (WorkerSnapshot) -> Unit = { snap ->
-        renderState(snap)
-    }
-
     private var challengeSlots: List<Int> = emptyList()
+
+    private val stateListener: (WorkerSnapshot) -> Unit = { snap -> renderState(snap) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = WorkerPreferences(this)
-
         setContentView(buildUi())
-
-        urlInput.setText(prefs.helperUrl)
-        tokenInput.setText(prefs.workerToken)
-        proxiesInput.setText(prefs.proxies)
-        parallelInput.setText(prefs.parallelLogins.toString())
-        proxyCooldownInput.setText(prefs.proxyCooldownMinutes.toString())
-        workerIdText.text = prefs.workerId
-
         requestNotificationsPermissionIfNeeded()
-        updateBatteryButton()
-        updateOverlayButton()
     }
 
     override fun onStart() {
@@ -76,14 +67,12 @@ class MainActivity : AppCompatActivity() {
         // What the helper said last time, until it says again.
         if (WorkerState.snapshot().latestVersion.isEmpty()) WorkerState.updateLatestVersion(prefs.latestVersion)
         WorkerState.addStateListener(stateListener)
-        updateMemoryNote() // free memory changes while the app is away
-        updateBatteryButton()
-        updateOverlayButton()
+        // The counts outlive the worker: show today's before anything else arrives.
+        WorkerState.updateTally(prefs.tally.today())
     }
 
     override fun onStop() {
         WorkerState.removeStateListener(stateListener)
-        saveInputs()
         super.onStop()
     }
 
@@ -91,30 +80,90 @@ class MainActivity : AppCompatActivity() {
         window.statusBarColor = Ui.BACKGROUND
         window.navigationBarColor = Ui.BACKGROUND
 
-        val pad = dp(16)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
         }
 
-        // Header: app name, then the status card.
-        root.addView(TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 24f
-            setTextColor(Ui.TEXT)
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        // Header: the mark, the wordmark over its meta line, the live dot, and the one
+        // way into the settings. The wordmark gives up size (and the mark its place)
+        // before the row gives up a control.
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(Ui.GUTTER_DP), dp(Ui.TOP_GUTTER_DP), dp(Ui.GUTTER_DP), dp(Ui.GAP_DP))
+        }
+        val badge = Ui.badge(this)
+        header.addView(badge)
+        val headerText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        headerText.addView(Ui.title(this, "PTC AUTH"))
+        headerText.addView(Ui.body(this, "PTC login worker").apply {
+            textSize = Ui.TEXT_LABEL
+            setPadding(0, dp(2), 0, 0)
         })
-        root.addView(TextView(this).apply {
-            text = "PTC login worker"
-            textSize = 13f
-            setTextColor(Ui.TEXT_MUTED)
+        header.addView(headerText)
+
+        statusDot = Ui.dot(this, Ui.INK_SUBTLE).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(6), dp(6)).apply { leftMargin = dp(Ui.GAP_DP) }
+        }
+        header.addView(statusDot)
+
+        root.addView(header)
+        root.addView(Ui.hairline(this))
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(Ui.GUTTER_DP), 0, dp(Ui.GUTTER_DP), dp(Ui.GUTTER_DP))
+        }
+        root.addView(content)
+
+        // Status: an eyebrow, the page's one hero figure with no panel around it, then
+        // the one line that qualifies it.
+        content.addView(Ui.eyebrow(this, "Status").apply {
+            setPadding(0, dp(Ui.SECTION_GAP_DP), 0, 0)
         })
-        // Shown only when the helper has told us of a newer release.
-        updateText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Ui.GOLD)
+        statusText = TextView(this)
+        Ui.hero(statusText, "Stopped")
+        content.addView(statusText)
+
+        statusDetailText = TextView(this).apply {
+            textSize = Ui.TEXT_LABEL
+            typeface = Ui.strong(this@MainActivity)
+            includeFontPadding = false
+            setTextColor(Ui.INK_SUBTLE)
             visibility = View.GONE
             setPadding(0, dp(6), 0, 0)
+        }
+        content.addView(statusDetailText)
+        jobInfoText = TextView(this).apply {
+            textSize = Ui.TEXT_BODY
+            typeface = Ui.reading(this@MainActivity)
+            fontFeatureSettings = "tnum"
+            setTextColor(Ui.INK_LABEL)
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        content.addView(jobInfoText)
+
+        // Shown only when the helper has told us of a newer release: pending, so gold on
+        // a tinted panel rather than a plain sentence.
+        updateText = TextView(this).apply {
+            textSize = Ui.TEXT_BODY
+            typeface = Ui.strong(this@MainActivity)
+            setTextColor(Ui.MARK)
+            background = Ui.rounded(Ui.GOLD_TINT, Ui.RADIUS_CONTROL, this@MainActivity, Ui.GOLD_LINE)
+            setPadding(dp(Ui.GAP_DP), dp(10), dp(Ui.GAP_DP), dp(10))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(Ui.GAP_DP) }
             setOnClickListener {
                 try {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Versions.RELEASES_URL)))
@@ -123,48 +172,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        root.addView(updateText)
+        content.addView(updateText)
 
-        val statusCard = Ui.card(this)
-        val statusRow = LinearLayout(this).apply {
+        // The action row: the cog that opens Settings as a square beside the wide action,
+        // which keeps the frequent tap on the broad side of the row.
+        val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(Ui.SECTION_GAP_DP), 0, 0)
         }
-        statusDot = Ui.dot(this, Ui.TEXT_SUBTLE)
-        statusRow.addView(statusDot)
-        statusText = TextView(this).apply {
-            text = "Stopped"
-            textSize = 17f
-            setTextColor(Ui.TEXT)
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        statusRow.addView(statusText)
-        statusCard.addView(statusRow)
-        statusDetailText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Ui.TEXT_MUTED)
-            visibility = View.GONE
-            setPadding(0, dp(6), 0, 0)
-        }
-        statusCard.addView(statusDetailText)
-        jobInfoText = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Ui.GOLD)
-            visibility = View.GONE
-            setPadding(0, dp(6), 0, 0)
-        }
-        statusCard.addView(jobInfoText)
-
+        actions.addView(Ui.iconButton(this, R.drawable.ic_settings, "Settings").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                dp(Ui.ACTION_HEIGHT_DP),
+                dp(Ui.ACTION_HEIGHT_DP)
+            ).apply { rightMargin = dp(Ui.GAP_SM_DP) }
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        })
         startStopButton = Button(this).apply {
             text = "Start"
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(14) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { toggleWorker() }
         }
         Ui.styleButton(startStopButton, Ui.ButtonKind.PRIMARY)
-        statusCard.addView(startStopButton)
+        actions.addView(startStopButton)
+        content.addView(actions)
 
         openChallengeButton = Button(this).apply {
             text = "Open captcha to solve"
@@ -172,7 +204,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
+            ).apply { topMargin = dp(Ui.GAP_SM_DP) }
             setOnClickListener {
                 // With several captchas waiting, this opens them one after another.
                 val slot = challengeSlots.firstOrNull() ?: return@setOnClickListener
@@ -180,131 +212,76 @@ class MainActivity : AppCompatActivity() {
             }
         }
         Ui.styleButton(openChallengeButton, Ui.ButtonKind.SECONDARY)
-        openChallengeButton.setTextColor(Ui.GOLD)
-        statusCard.addView(openChallengeButton)
-        root.addView(statusCard)
+        openChallengeButton.setTextColor(Ui.URGENT)
+        content.addView(openChallengeButton)
 
-        // Connection settings.
-        val helperCard = Ui.card(this)
-        helperCard.addView(Ui.label(this, "Helper address"))
-        urlInput = EditText(this).apply {
-            hint = "ws://192.168.1.10:5090/ws"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-            isSingleLine = true
-        }
-        Ui.styleField(urlInput)
-        helperCard.addView(urlInput)
+        // The day's accounts: one lit row of four figures, hairline dividers, under the
+        // same tracked label the rest of the page uses for a section.
+        content.addView(Ui.sectionLabel(this, "Accounts today"))
+        val strip = Ui.figureStrip(this)
+        tallyTotal = addFigure(strip, "Total", Ui.INK)
+        tallyDone = addFigure(strip, "Done", Ui.OK)
+        tallyFailed = addFigure(strip, "Failed", Ui.DANGER)
+        tallyChallenged = addFigure(strip, "Challenged", Ui.URGENT)
+        content.addView(strip)
 
-        helperCard.addView(Ui.label(this, "Worker token"))
-        tokenInput = EditText(this).apply {
-            hint = "WORKER_TOKEN from the helper"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            isSingleLine = true
-        }
-        Ui.styleField(tokenInput)
-        helperCard.addView(tokenInput)
-
-        helperCard.addView(Ui.label(this, "Proxies (optional, one per line)"))
-        proxiesInput = EditText(this).apply {
-            hint = "host:port:user:pass"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
-                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            isSingleLine = false
-            minLines = 2
-            maxLines = 5
-            gravity = Gravity.TOP or Gravity.START
-            typeface = Typeface.MONOSPACE
-        }
-        Ui.styleField(proxiesInput)
-        proxiesInput.textSize = 13f
-        helperCard.addView(proxiesInput)
-
-        parallelInput = numberField("Logins at once, in total", "1", helperCard)
-        proxyCooldownInput = numberField(
-            "Rest a proxy or IP after it fails (minutes, 0 = off)",
-            Parallel.DEFAULT_COOLDOWN_MINUTES.toString(),
-            helperCard
-        )
-        memoryText = TextView(this).apply {
-            textSize = 13f
-            visibility = View.GONE
-            setPadding(0, dp(8), 0, dp(10))
-        }
-        helperCard.addView(memoryText)
-        val refreshMemory = object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: android.text.Editable?) = updateMemoryNote()
-        }
-        parallelInput.addTextChangedListener(refreshMemory)
-
-        helperCard.addView(Ui.label(this, "Worker ID"))
-        workerIdText = TextView(this).apply {
-            textSize = 13f
-            typeface = Typeface.MONOSPACE
-            setTextColor(Ui.TEXT_MUTED)
-            setTextIsSelectable(true)
-        }
-        helperCard.addView(workerIdText)
-        root.addView(helperCard)
-
-        // One-time permissions that keep the worker alive and its page visible.
-        val setupCard = Ui.card(this)
-        setupCard.addView(Ui.label(this, "Device setup"))
-        batteryButton = Button(this).apply {
-            setOnClickListener { requestIgnoreBatteryOptimizations() }
-        }
-        Ui.styleButton(batteryButton, Ui.ButtonKind.SECONDARY)
-        setupCard.addView(batteryButton)
-        overlayButton = Button(this).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(8) }
-            setOnClickListener { requestOverlayPermission() }
-        }
-        Ui.styleButton(overlayButton, Ui.ButtonKind.SECONDARY)
-        setupCard.addView(overlayButton)
-        root.addView(setupCard)
-
-        // Event log.
-        val logCard = Ui.card(this)
+        // The log: a section heading with a neutral Clear, then the well that takes the
+        // rest of the screen and scrolls inside itself.
         val logHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-        }
-        logHeaderRow.addView(Ui.label(this, "Event log").apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setPadding(0, 0, 0, 0)
-        })
-        logHeaderRow.addView(TextView(this).apply {
-            text = "Clear"
-            textSize = 13f
-            setTextColor(Ui.PRIMARY_LIGHT)
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-            setPadding(dp(12), dp(6), 0, dp(6))
-            setOnClickListener { WorkerState.clearLogs() }
-        })
-        logCard.addView(logHeaderRow)
-
-        val logScroll = NestedScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(260)
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(Ui.SECTION_GAP_DP) }
+        }
+        logHeaderRow.addView(Ui.sectionTitle(this, "Event log").apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        logHeaderRow.addView(Ui.ghost(this, "Clear").apply {
+            setOnClickListener { WorkerState.clearLogs() }
+        })
+        content.addView(logHeaderRow)
+
+        logEmpty = Ui.emptyState(this, "No events yet.").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(96)
             ).apply { topMargin = dp(8) }
-            background = Ui.rounded(Ui.BACKGROUND, 12, this@MainActivity, Ui.BORDER)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        content.addView(logEmpty)
+
+        logArea = Ui.LogWell(this, minLogDp(), maxLogDp()).apply {
+            minimumHeight = dp(minLogDp())
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0
+            ).apply {
+                weight = 1f
+                topMargin = dp(4)
+            }
+        }
+        logWell = NestedScrollView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            background = Ui.rounded(Ui.SUNKEN, Ui.RADIUS_PANEL, this@MainActivity, Ui.LINE)
+            isFillViewport = true
+            setPadding(dp(Ui.PANEL_PAD_DP), dp(Ui.GAP_DP), dp(Ui.PANEL_PAD_DP), dp(Ui.GAP_DP))
+            // The first paint is the empty state; the first snapshot decides after that.
+            visibility = View.GONE
         }
         logText = TextView(this).apply {
             typeface = Typeface.MONOSPACE
-            textSize = 12f
-            setTextColor(Ui.TEXT_MUTED)
-            setLineSpacing(dp(2).toFloat(), 1f)
+            textSize = Ui.TEXT_LABEL
+            setTextColor(Ui.INK_MUTED)
+            setLineSpacing(0f, 1.5f)
             setTextIsSelectable(true)
         }
-        logScroll.addView(logText)
-        logCard.addView(logScroll)
-        root.addView(logCard)
+        logWell.addView(logText)
+        logArea.addView(logWell)
+        content.addView(logArea)
 
         return NestedScrollView(this).apply {
             setBackgroundColor(Ui.BACKGROUND)
@@ -313,47 +290,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun saveInputs() {
-        prefs.helperUrl = urlInput.text.toString()
-        prefs.workerToken = tokenInput.text.toString()
-        prefs.proxies = proxiesInput.text.toString()
-        prefs.parallelLogins = parallelInput.text.toString().trim().toIntOrNull() ?: 1
-        prefs.proxyCooldownMinutes = proxyCooldownInput.text.toString().trim().toIntOrNull()
-            ?: Parallel.DEFAULT_COOLDOWN_MINUTES
-        // Show what was kept: numbers outside the range are pulled back into it.
-        parallelInput.setText(prefs.parallelLogins.toString())
-        proxyCooldownInput.setText(prefs.proxyCooldownMinutes.toString())
+    private fun addFigure(strip: LinearLayout, label: String, color: Int): TextView {
+        val cell = Ui.factCell(this)
+        cell.addView(Ui.factLabel(this, label))
+        val value = Ui.factValue(this, "0", color)
+        cell.addView(value)
+        strip.addView(cell)
+        return value
     }
 
-    private fun installedVersion(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-    } catch (_: Exception) {
-        ""
-    }
+    private fun minLogDp(): Int = 160
 
-    /**
-     * Shows what the numbers on screen would cost in memory, and warns when that is
-     * more than the phone has free. It only warns: the choice stays the user's.
-     */
-    private fun updateMemoryNote() {
-        val slots = Parallel.slots(parallelInput.text.toString().trim().toIntOrNull() ?: 1, Build.VERSION.SDK_INT)
-        val memory = Parallel.memory(slots, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
-        memoryText.text = memory.describe()
-        memoryText.setTextColor(if (memory.tooMuch) Ui.GOLD else Ui.TEXT_MUTED)
-        memoryText.visibility = View.VISIBLE
-    }
-
-    private fun numberField(label: String, hintText: String, into: LinearLayout): EditText {
-        into.addView(Ui.label(this, label))
-        val field = EditText(this).apply {
-            hint = hintText
-            inputType = InputType.TYPE_CLASS_NUMBER
-            isSingleLine = true
-        }
-        Ui.styleField(field)
-        into.addView(field)
-        return field
-    }
+    /** About 45 % of the window: the log never takes more than its share of the screen. */
+    private fun maxLogDp(): Int =
+        (resources.configuration.screenHeightDp * 0.45f).toInt().coerceAtLeast(minLogDp())
 
     private fun toggleWorker() {
         if (isRunning) {
@@ -364,8 +314,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        saveInputs()
+        // Read what Settings saved: nothing is edited on this screen any more.
         val url = prefs.helperUrl
+        if (url.isBlank()) {
+            Toast.makeText(this, "Set the helper address in Settings first", Toast.LENGTH_LONG).show()
+            return
+        }
         if (!url.startsWith("ws://", ignoreCase = true) && !url.startsWith("wss://", ignoreCase = true)) {
             Toast.makeText(this, "Helper URL must start with ws:// or wss://", Toast.LENGTH_LONG).show()
             return
@@ -386,13 +340,9 @@ class MainActivity : AppCompatActivity() {
     private fun renderState(snap: WorkerSnapshot) {
         isRunning = snap.isServiceRunning
         startStopButton.text = if (isRunning) "Stop" else "Start"
-        Ui.styleButton(startStopButton, if (isRunning) Ui.ButtonKind.DANGER else Ui.ButtonKind.PRIMARY)
-        urlInput.isEnabled = !isRunning
-        tokenInput.isEnabled = !isRunning
-        proxiesInput.isEnabled = !isRunning
-        parallelInput.isEnabled = !isRunning
-        proxyCooldownInput.isEnabled = !isRunning
+        Ui.styleButton(startStopButton, if (isRunning) Ui.ButtonKind.SECONDARY else Ui.ButtonKind.PRIMARY)
         challengeSlots = snap.challengeSlots
+
         val installed = installedVersion()
         if (Versions.newer(snap.latestVersion, installed)) {
             updateText.text = "Version ${snap.latestVersion} is available (this is $installed). Tap to open the download page."
@@ -406,10 +356,10 @@ class MainActivity : AppCompatActivity() {
         Ui.setDotColor(
             statusDot,
             when (snap.status) {
-                ConnectionStatus.CONNECTED -> Ui.GREEN
-                ConnectionStatus.CONNECTING -> Ui.GOLD
-                ConnectionStatus.DISCONNECTED, ConnectionStatus.REPLACED -> Ui.RED
-                ConnectionStatus.STOPPED -> Ui.TEXT_SUBTLE
+                ConnectionStatus.CONNECTED -> Ui.OK
+                ConnectionStatus.CONNECTING -> Ui.MARK
+                ConnectionStatus.DISCONNECTED, ConnectionStatus.REPLACED -> Ui.DANGER
+                ConnectionStatus.STOPPED -> Ui.INK_SUBTLE
             }
         )
         statusDetailText.text = snap.statusDetail
@@ -429,11 +379,19 @@ class MainActivity : AppCompatActivity() {
             jobInfoText.visibility = View.GONE
         }
 
-        logText.text = if (snap.logs.isEmpty()) {
-            "No events yet."
-        } else {
-            snap.logs.joinToString("\n")
-        }
+        renderTally(snap.tally)
+
+        val empty = snap.logs.isEmpty()
+        logWell.visibility = if (empty) View.GONE else View.VISIBLE
+        logEmpty.visibility = if (empty) View.VISIBLE else View.GONE
+        logText.text = snap.logs.joinToString("\n")
+    }
+
+    private fun renderTally(tally: AccountTally) {
+        tallyTotal.text = tally.total.toString()
+        tallyDone.text = tally.success.toString()
+        tallyFailed.text = tally.failed.toString()
+        tallyChallenged.text = tally.challenged.toString()
     }
 
     private fun requestNotificationsPermissionIfNeeded() {
@@ -452,48 +410,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestOverlayPermission() {
-        if (Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Already allowed", Toast.LENGTH_SHORT).show()
-            updateOverlayButton()
-            return
-        }
-        try {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-        } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
-        }
-    }
-
-    private fun updateOverlayButton() {
-        val allowed = Settings.canDrawOverlays(this)
-        overlayButton.text = if (allowed) "✓  Background page window allowed" else "Allow background page window"
-        overlayButton.isEnabled = !allowed
-    }
-
-    @SuppressLint("BatteryLife")
-    private fun requestIgnoreBatteryOptimizations() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        if (pm.isIgnoringBatteryOptimizations(packageName)) {
-            Toast.makeText(this, "Already ignoring battery optimizations", Toast.LENGTH_SHORT).show()
-            updateBatteryButton()
-            return
-        }
-        try {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                data = Uri.parse("package:$packageName")
-            }
-            startActivity(intent)
-        } catch (_: Exception) {
-            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
-    }
-
-    private fun updateBatteryButton() {
-        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        val ignoring = pm.isIgnoringBatteryOptimizations(packageName)
-        batteryButton.text = if (ignoring) "✓  Battery saving turned off for this app" else "Turn off battery saving for this app"
-        batteryButton.isEnabled = !ignoring
+    private fun installedVersion(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+    } catch (_: Exception) {
+        ""
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

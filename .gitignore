@@ -12,6 +12,7 @@ poliswag-passport
 poliswag-passport.exe
 server/poliswag-passport
 server/poliswag-passport.exe
+server/server
 
 # OS/editor noise
 .DS_Store

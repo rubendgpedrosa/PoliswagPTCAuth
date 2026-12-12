@@ -25,6 +25,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -53,6 +54,8 @@ class WebViewJobRunner(
     context: Context,
     val job: IncomingMessage.Job,
     private val proxy: ProxyEntry?,
+    /** Put back the Imperva cookies of the last good login on this route (see ImpervaCookies). */
+    private val reuseImpervaCookies: Boolean = false,
     private val onResult: (result: JobResult) -> Unit,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
     private val onStateChange: (jobId: String, state: String) -> Unit,
@@ -184,25 +187,7 @@ class WebViewJobRunner(
                             onStateChange(job.id, state)
                         }
                     }
-                    "challenge" -> {
-                        if (!challengeReported) {
-                            challengeReported = true
-                            val session = ChallengeSession(
-                                jobId = job.id,
-                                username = job.username,
-                                webView = wv,
-                                onAttachContext = { activityCtx ->
-                                    contextWrapper.baseContext = activityCtx
-                                },
-                                onDetachContext = {
-                                    contextWrapper.baseContext = appContext
-                                    // Back from the captcha screen: return to the tiny window.
-                                    if (!finished && webView === wv && wv.parent == null) placeOffScreen(wv)
-                                }
-                            )
-                            onChallenge(job.id, session)
-                        }
-                    }
+                    "challenge" -> reportChallenge(wv)
                     "result" -> {
                         val status = msg.optString("status", Protocol.STATUS_ERROR)
                         val loginCode = msg.optString("login_code", "").ifEmpty { null }
@@ -253,6 +238,26 @@ class WebViewJobRunner(
                     return true
                 }
                 return false
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                // PTC's hCaptcha frame: the one bot check the page script cannot see, because
+                // it renders inside Imperva's iframe. Nothing is rewritten here; the request
+                // only tells this job that a person is needed while the timeout still runs.
+                if (UrlUtils.isHCaptchaRequest(request.url?.toString())) {
+                    mainHandler.post {
+                        if (finished || webView !== view || challengeReported) return@post
+                        onLog("job ${Protocol.shortId(job.id)} — hCaptcha on screen, waiting for a person")
+                        // The page cannot see the frame either, so it would count as stuck and
+                        // fail the login at its own timeout; tell it to stop that timer.
+                        view.evaluateJavascript("window.__poliswagNoteChallenge && window.__poliswagNoteChallenge()", null)
+                        reportChallenge(view)
+                    }
+                }
+                return null
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
@@ -356,6 +361,11 @@ class WebViewJobRunner(
         WebStorage.getInstance().deleteAllData()
         wv.clearCache(true)
         cookieManager.removeAllCookies {
+            if (reuseImpervaCookies) {
+                val kept = ImpervaCookies.take(Proxies.routeOf(proxy))
+                for (pair in kept) cookieManager.setCookie(ImpervaCookies.URL, "$pair; Path=/; Secure")
+                if (kept.isNotEmpty()) onLog("job ${Protocol.shortId(job.id)} — reusing ${kept.size} Imperva cookies for this route")
+            }
             cookieManager.flush()
             applyProxyThen {
                 if (!finished && webView === wv) {
@@ -468,12 +478,44 @@ class WebViewJobRunner(
         }
     }
 
+    /**
+     * Hands the page to a person, once. Called when the page script recognises a bot check,
+     * and when the WebView sees hCaptcha load: hCaptcha renders inside Imperva's own iframe,
+     * so the page script cannot recognise it and the person would never be asked.
+     */
+    private fun reportChallenge(wv: WebView) {
+        if (challengeReported || finished) return
+        challengeReported = true
+        val session = ChallengeSession(
+            jobId = job.id,
+            username = job.username,
+            webView = wv,
+            onAttachContext = { activityCtx ->
+                contextWrapper.baseContext = activityCtx
+            },
+            onDetachContext = {
+                contextWrapper.baseContext = appContext
+                // Back from the captcha screen: return to the tiny window.
+                if (!finished && webView === wv && wv.parent == null) placeOffScreen(wv)
+            }
+        )
+        onChallenge(job.id, session)
+    }
+
     private fun finishWithResult(status: String, loginCode: String?, reason: String?, routeFailed: Boolean = false) {
         mainHandler.post {
             if (finished) return@post
             finished = true
             val finalState = lastState
             val memoryMb = processMemoryMb() // while the page is still loaded
+            if (reuseImpervaCookies) {
+                // Read before the cleanup wipes them.
+                ImpervaCookies.record(
+                    Proxies.routeOf(proxy),
+                    status == Protocol.STATUS_SUCCESS,
+                    CookieManager.getInstance().getCookie(ImpervaCookies.URL)
+                )
+            }
             cleanupWebView()
             onResult(JobResult(job.id, status, loginCode, reason, finalState, memoryMb, routeFailed))
         }

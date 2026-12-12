@@ -27,7 +27,7 @@ jobs:
         run: go test ./...
         working-directory: server
 
-      - name: Build Poliswag Passport
+      - name: Build PoliswagPTCAuth
         run: go build -o ../poliswag-passport
         working-directory: server
 
