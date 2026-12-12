@@ -32,6 +32,13 @@
     postToHost({ type: 'result', status: 'ERROR' });
   }, 25000);
 
+  // The host sees what this document cannot: a bot check drawn in a cross-origin iframe,
+  // which is how PTC shows hCaptcha (inside Imperva's own frame). That page is waiting for
+  // a person, not stuck, so the timer above must not end the login.
+  window.__poliswagNoteChallenge = () => {
+    if (!done) stuck.cancel();
+  };
+
   function postToHost(payload) {
     try {
       bridge.postMessage(JSON.stringify(payload));

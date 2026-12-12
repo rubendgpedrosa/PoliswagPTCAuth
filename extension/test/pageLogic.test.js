@@ -53,6 +53,30 @@ test('classifyPage marks the Imperva hard block and never calls a person for it'
   assert.strictEqual(classifyPage('<html></html>', 'You have been blocked'), 'unknown');
 });
 
+test('classifyPage detects the hCaptcha widget that renders outside the page text', () => {
+  // The widget and its challenge live in a cross-origin newassets.hcaptcha.com iframe,
+  // so no wording of it reaches this document. Only the frame's src and the response
+  // field do, and that is all a page needs to be recognised as a challenge.
+  const widget = '<div class="h-captcha" data-sitekey="dd6e16a7">' +
+    '<iframe src="https://newassets.hcaptcha.com/captcha/v1/b6b44e85/static/hcaptcha.html#frame=checkbox"></iframe>' +
+    '</div><textarea id="h-captcha-response" name="h-captcha-response"></textarea>';
+  assert.strictEqual(classifyPage(`<html><body>${widget}</body></html>`, ''), 'challenge');
+  assert.strictEqual(classifyPage('<html><body><textarea name="h-captcha-response"></textarea></body></html>', ''), 'challenge');
+});
+
+test('classifyPage still submits a login form that carries the hCaptcha loader', () => {
+  // The loader script alone proves nothing, and a workable form is worth submitting:
+  // PTC asks for the widget only after the credentials are in.
+  const html = '<script src="https://js.hcaptcha.com/1/api.js"></script>' +
+    '<input name="username"><input name="password" type="password">';
+  assert.strictEqual(classifyPage(html, 'Username Password'), 'login');
+});
+
+test('classifyPage keeps the Imperva hard block ahead of hCaptcha', () => {
+  const html = '<textarea name="h-captcha-response"></textarea>';
+  assert.strictEqual(classifyPage(html, 'Access denied. Error 15'), 'blocked');
+});
+
 test('classifyPage does not flag normal pages that reference Incapsula resources', () => {
   const html = '<input name="email"><input name="password" type="password"><script src="/_Incapsula_Resource"></script>';
   assert.strictEqual(classifyPage(html, 'Username Password'), 'login');

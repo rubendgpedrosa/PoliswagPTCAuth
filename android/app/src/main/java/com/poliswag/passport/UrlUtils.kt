@@ -36,6 +36,23 @@ object UrlUtils {
     }
 
     /**
+     * True for the hCaptcha frame PTC puts on screen when it wants a person. It is rendered
+     * inside Imperva's own `_Incapsula_Resource` iframe, so the page script cannot see it
+     * from its own document: only the WebView, which sees every request, can tell. The
+     * ordinary login page loads no hCaptcha at all, so a request means a real check.
+     */
+    fun isHCaptchaRequest(rawUrl: String?): Boolean {
+        val uri = try {
+            URI(rawUrl ?: return false)
+        } catch (_: Exception) {
+            return false
+        }
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "hcaptcha.com" && !host.endsWith(".hcaptcha.com")) return false
+        return uri.path?.contains("hcaptcha.html") == true
+    }
+
+    /**
      * Extracts and percent-decodes an OAuth login code from a redirect URL.
      * Matches `pokemongo://...,code=<code>` deep links and any URL NOT on
      * `access.pokemon.com` containing `?code=`, `&code=`, `#code=`, or `,code=`.
