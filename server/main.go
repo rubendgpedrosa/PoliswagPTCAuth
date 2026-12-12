@@ -40,6 +40,9 @@ type Config struct {
 	StatsFile   string
 	// ProxiesFile is the proxy list the helper sends to its workers (PROXIES_FILE).
 	ProxiesFile string
+	// DiscordWebhook and ScreenURL: a Discord ping for each captcha (optional).
+	DiscordWebhook string
+	ScreenURL      string
 }
 
 func main() {
@@ -137,19 +140,21 @@ func loadConfig() Config {
 		}
 	}
 	return Config{
-		Host:         envString("HOST", "0.0.0.0"),
-		Port:         envInt("PORT", 5090),
-		WSSPort:      envInt("WSS_PORT", 5443),
-		JobTimeout:   time.Duration(envInt("JOB_TIMEOUT_MS", 70000)) * time.Millisecond,
-		AuthSecret:   os.Getenv("AUTH_SECRET"),
-		WorkerToken:  os.Getenv("WORKER_TOKEN"),
-		LocalWorkers: envBool("LOCAL_WORKERS", true),
-		UpdateCheck:  envBool("UPDATE_CHECK", true),
-		StateDir:     stateDir,
-		TLSKey:       tlsKey,
-		TLSCert:      tlsCert,
-		StatsFile:    filepath.Join(stateDir, "stats.json"),
-		ProxiesFile:  os.Getenv("PROXIES_FILE"),
+		Host:           envString("HOST", "0.0.0.0"),
+		Port:           envInt("PORT", 5090),
+		WSSPort:        envInt("WSS_PORT", 5443),
+		JobTimeout:     time.Duration(envInt("JOB_TIMEOUT_MS", 70000)) * time.Millisecond,
+		AuthSecret:     os.Getenv("AUTH_SECRET"),
+		WorkerToken:    os.Getenv("WORKER_TOKEN"),
+		LocalWorkers:   envBool("LOCAL_WORKERS", true),
+		UpdateCheck:    envBool("UPDATE_CHECK", true),
+		StateDir:       stateDir,
+		TLSKey:         tlsKey,
+		TLSCert:        tlsCert,
+		StatsFile:      filepath.Join(stateDir, "stats.json"),
+		ProxiesFile:    os.Getenv("PROXIES_FILE"),
+		DiscordWebhook: os.Getenv("DISCORD_WEBHOOK_URL"),
+		ScreenURL:      os.Getenv("CAPTCHA_SCREEN_URL"),
 	}
 }
 
@@ -164,11 +169,13 @@ func serve(cfg Config, logger *log.Logger) error {
 		updates = NewUpdateChecker(version, logger, func(string) { app.BroadcastInfo() })
 	}
 	app = NewApp(NewJobQueue(cfg.JobTimeout), cfg.AuthSecret, stats, logger, AppOptions{
-		WorkerToken:  cfg.WorkerToken,
-		NoLocalTrust: !cfg.LocalWorkers,
-		Version:      version,
-		Updates:      updates,
-		ProxiesPath:  cfg.ProxiesFile,
+		WorkerToken:    cfg.WorkerToken,
+		NoLocalTrust:   !cfg.LocalWorkers,
+		Version:        version,
+		Updates:        updates,
+		ProxiesPath:    cfg.ProxiesFile,
+		DiscordWebhook: cfg.DiscordWebhook,
+		ScreenURL:      cfg.ScreenURL,
 	})
 	proxiesCtx, stopProxies := context.WithCancel(context.Background())
 	defer stopProxies()

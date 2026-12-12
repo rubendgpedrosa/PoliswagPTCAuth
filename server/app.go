@@ -52,6 +52,8 @@ type App struct {
 	version     string         // this helper's own version
 	updates     *UpdateChecker // nil when the update check is turned off
 	proxiesPath string         // PROXIES_FILE, or empty
+	discordHook string         // DISCORD_WEBHOOK_URL, or empty
+	screenURL   string         // CAPTCHA_SCREEN_URL, or empty
 
 	mu      sync.Mutex
 	workers map[string]*workerConn // connected workers by worker ID
@@ -90,6 +92,9 @@ type AppOptions struct {
 	// ProxiesPath is PROXIES_FILE: the proxy list the helper sends to its workers.
 	// Empty: each worker keeps its own list.
 	ProxiesPath string
+	// DiscordWebhook gets a ping for each captcha; ScreenURL is the link in it. Both optional.
+	DiscordWebhook string
+	ScreenURL      string
 }
 
 func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.Logger, opts ...AppOptions) *App {
@@ -111,6 +116,8 @@ func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.L
 		version:     opt.Version,
 		updates:     opt.Updates,
 		proxiesPath: opt.ProxiesPath,
+		discordHook: opt.DiscordWebhook,
+		screenURL:   opt.ScreenURL,
 		started:     time.Now(),
 		logger:      logger,
 		stats:       stats,
@@ -327,6 +334,7 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 			if msg.ID != "" {
 				a.stats.RecordChallenge()
 				a.logger.Printf("[ws] challenge %s on %s", shortID(msg.ID), workerID)
+				pingDiscord(a.discordHook, captchaMessage(hostOnly(r.RemoteAddr), a.screenURL), a.logger)
 			}
 		}
 	}
