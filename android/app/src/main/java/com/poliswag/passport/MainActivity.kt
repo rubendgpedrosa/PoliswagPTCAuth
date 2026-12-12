@@ -102,7 +102,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        headerText.addView(Ui.title(this, getString(R.string.app_name)))
+        headerText.addView(Ui.title(this, "PTC AUTH"))
         headerText.addView(Ui.body(this, "PTC login worker").apply {
             textSize = Ui.TEXT_LABEL
             setPadding(0, dp(2), 0, 0)
