@@ -411,6 +411,10 @@ values.
 - Without `AUTH_SECRET`, all devices that can reach port `5090` can get PTC logins
   from the helper. Keep the port on a private network.
 
+## Get help
+
+Ask questions and report problems on our Discord server: <https://discord.gg/T7GwuwB8U>.
+
 ## Contribute
 
 To build PoliswagPTCAuth from source, read [`CONTRIBUTING.md`](CONTRIBUTING.md).
