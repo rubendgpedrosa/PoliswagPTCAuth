@@ -1,0 +1,54 @@
+package com.poliswag.passport
+
+import android.os.SystemClock
+
+/**
+ * Opt-in: keeps the Imperva cookies of a route after a login that worked, so the next
+ * login on that route comes back as a known visitor. Any other result drops them.
+ * Only Imperva cookies are kept: PTC's own session cookies would carry the last account.
+ */
+object ImpervaCookies {
+    const val URL = "https://access.pokemon.com/"
+    const val MAX_USES = 20
+    const val MAX_AGE_MS = 30 * 60_000L
+
+    private val PREFIXES = listOf("visid_incap_", "incap_ses_", "nlbi_", "reese84")
+
+    private class Entry(val cookies: List<String>, val savedAt: Long, var uses: Int)
+
+    // shortcut: kept in this process only, so each login slot has its own; share across slots if one route serves many slots.
+    private val byRoute = HashMap<String, Entry>()
+
+    /** The name=value pairs of a Cookie header that belong to Imperva. */
+    fun pick(cookieHeader: String?): List<String> =
+        cookieHeader.orEmpty().split(';').map { it.trim() }
+            .filter { pair -> PREFIXES.any { pair.startsWith(it) } && pair.contains('=') }
+
+    /** The cookies to put back for this route, or empty; counts as one use. */
+    @Synchronized
+    fun take(route: String, now: Long = SystemClock.elapsedRealtime()): List<String> {
+        val e = byRoute[route] ?: return emptyList()
+        if (now - e.savedAt > MAX_AGE_MS || e.uses >= MAX_USES) {
+            byRoute.remove(route)
+            return emptyList()
+        }
+        e.uses += 1
+        return e.cookies
+    }
+
+    /** After a login: keep the cookies when it worked, drop them otherwise. */
+    @Synchronized
+    fun record(route: String, success: Boolean, cookieHeader: String?, now: Long = SystemClock.elapsedRealtime()) {
+        val picked = if (success) pick(cookieHeader) else emptyList()
+        if (picked.isEmpty()) {
+            byRoute.remove(route)
+            return
+        }
+        // A new set restarts the count; a reused set keeps counting toward MAX_USES.
+        val old = byRoute[route]
+        byRoute[route] = if (old != null && old.cookies == picked) Entry(picked, old.savedAt, old.uses) else Entry(picked, now, 0)
+    }
+
+    @Synchronized
+    fun clear() = byRoute.clear()
+}

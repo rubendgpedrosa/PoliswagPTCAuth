@@ -54,6 +54,8 @@ class WebViewJobRunner(
     val job: IncomingMessage.Job,
     private val proxy: ProxyEntry?,
     private val onResult: (result: JobResult) -> Unit,
+    /** Put back the Imperva cookies of the last good login on this route (see ImpervaCookies). */
+    private val reuseImpervaCookies: Boolean = false,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
     private val onStateChange: (jobId: String, state: String) -> Unit,
     private val onLog: (message: String) -> Unit
@@ -359,6 +361,11 @@ class WebViewJobRunner(
             cookieManager.flush()
             applyProxyThen {
                 if (!finished && webView === wv) {
+            if (reuseImpervaCookies) {
+                val kept = ImpervaCookies.take(Proxies.routeOf(proxy))
+                for (pair in kept) cookieManager.setCookie(ImpervaCookies.URL, "$pair; Path=/; Secure")
+                if (kept.isNotEmpty()) onLog("job ${Protocol.shortId(job.id)} — reusing ${kept.size} Imperva cookies for this route")
+            }
                     wv.loadUrl(job.url)
                 }
             }
@@ -501,6 +508,14 @@ class WebViewJobRunner(
                 wv.removeAllViews()
                 wv.destroy()
             } catch (_: Exception) {
+            if (reuseImpervaCookies) {
+                // Read before the cleanup wipes them.
+                ImpervaCookies.record(
+                    Proxies.routeOf(proxy),
+                    status == Protocol.STATUS_SUCCESS,
+                    CookieManager.getInstance().getCookie(ImpervaCookies.URL)
+                )
+            }
             }
         }
         removeOverlayHost()
