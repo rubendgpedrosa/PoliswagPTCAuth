@@ -619,6 +619,7 @@ class WebViewJobRunner(
     companion object {
         const val ALLOWED_ORIGIN = "https://access.pokemon.com"
         private const val BRIDGE_NAME = "poliswagBridge"
-        private const val LOCAL_TIMEOUT_MS = 10L * 60L * 1000L
+        // Dragonite gives up after 60 s; a few seconds more covers a lost cancel message.
+        private const val LOCAL_TIMEOUT_MS = 70_000L
     }
 }

@@ -114,7 +114,7 @@ Environment:
   HOST=0.0.0.0
   PORT=5090
   WSS_PORT=5443
-  JOB_TIMEOUT_MS=600000
+  JOB_TIMEOUT_MS=70000
   AUTH_SECRET=
   WORKER_TOKEN=
   LOCAL_WORKERS=true
@@ -140,7 +140,7 @@ func loadConfig() Config {
 		Host:         envString("HOST", "0.0.0.0"),
 		Port:         envInt("PORT", 5090),
 		WSSPort:      envInt("WSS_PORT", 5443),
-		JobTimeout:   time.Duration(envInt("JOB_TIMEOUT_MS", 600000)) * time.Millisecond,
+		JobTimeout:   time.Duration(envInt("JOB_TIMEOUT_MS", 70000)) * time.Millisecond,
 		AuthSecret:   os.Getenv("AUTH_SECRET"),
 		WorkerToken:  os.Getenv("WORKER_TOKEN"),
 		LocalWorkers: envBool("LOCAL_WORKERS", true),
