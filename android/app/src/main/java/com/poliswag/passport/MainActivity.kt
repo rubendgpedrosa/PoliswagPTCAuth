@@ -340,7 +340,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderState(snap: WorkerSnapshot) {
         isRunning = snap.isServiceRunning
         startStopButton.text = if (isRunning) "Stop" else "Start"
-        Ui.styleButton(startStopButton, if (isRunning) Ui.ButtonKind.DANGER else Ui.ButtonKind.PRIMARY)
+        Ui.styleButton(startStopButton, if (isRunning) Ui.ButtonKind.SECONDARY else Ui.ButtonKind.PRIMARY)
         challengeSlots = snap.challengeSlots
 
         val installed = installedVersion()

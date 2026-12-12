@@ -616,14 +616,16 @@ object Ui {
      */
     fun badge(context: Context): FrameLayout {
         val size = dp(context, 52)
-        val ring = rounded(CARD, RADIUS_LARGE, context, ACCENT_BRIGHT).apply {
+        // The ring is the foreground, so it sits over the art's edge (as in PoliSnatch).
+        val ring = rounded(android.graphics.Color.TRANSPARENT, RADIUS_LARGE, context).apply {
             setStroke(dp(context, 2), ACCENT_BRIGHT)
         }
         return FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(size, size).apply {
                 rightMargin = dp(context, GAP_DP)
             }
-            background = ring
+            background = rounded(CARD, RADIUS_LARGE, context)
+            foreground = ring
             rotation = -6f
             clipToOutline = true
             // Below 360 dp the row is too narrow for the mark beside the wordmark.
