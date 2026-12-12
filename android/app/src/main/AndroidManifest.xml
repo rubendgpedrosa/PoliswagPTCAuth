@@ -36,6 +36,13 @@
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <!-- Everything that can be set, in the console's own process: a row edit here
+             is what Start reads. -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
         <!-- Restarts the worker after a reboot or an app update, if it was running. -->
         <receiver
             android:name=".BootReceiver"

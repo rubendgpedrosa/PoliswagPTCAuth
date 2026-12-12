@@ -2,378 +2,690 @@
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Poliswag Passport</title>
+    <title>PoliswagPTCAuth</title>
     <link rel="icon" type="image/png" sizes="16x16" href="icons/icon-16.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png" />
     <link rel="shortcut icon" type="image/png" href="icons/icon-32.png" />
     <style>
-      :root {
-        color-scheme: light dark;
-        --bg: #f6f7f8;
-        --panel: #ffffff;
-        --text: #1f2328;
-        --muted: #667085;
-        --line: #d8dee4;
-        --ok: #137333;
-        --bad: #c5221f;
-        --warn: #b35c00;
+      /* One product, two surfaces: these are the same tokens as android/.../Ui.kt.
+       *
+       * Surfaces step by lightness and are edged by a hairline, never by a shadow:
+       * sunken (wells) -> background (page) -> card (panels) -> raised (a panel's inner
+       * controls). A raised panel also carries a 1px lighter top edge: a light, not a
+       * shadow. One interaction colour, the ember family; gold marks progress and
+       * attention, and nothing else. Urgent is time running out, not a failure. Controls
+       * are at least 44px and one radius step tighter than the panel holding them.
+       * Reading text uses one face, headings and figures the display face, body copy
+       * never the display. */
+      @font-face {
+        font-family: "Figtree";
+        src: url("assets/fonts/figtree_regular.ttf") format("truetype");
+        font-weight: 400;
+        font-style: normal;
+        font-display: swap;
       }
-      @media (prefers-color-scheme: dark) {
-        :root {
-          --bg: #17191c;
-          --panel: #202328;
-          --text: #e7e9ee;
-          --muted: #a5adba;
-          --line: #3a3f47;
-        }
+      @font-face {
+        font-family: "Figtree";
+        src: url("assets/fonts/figtree_semibold.ttf") format("truetype");
+        font-weight: 600;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Figtree";
+        src: url("assets/fonts/figtree_bold.ttf") format("truetype");
+        font-weight: 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Figtree";
+        src: url("assets/fonts/figtree_black.ttf") format("truetype");
+        font-weight: 900;
+        font-style: normal;
+        font-display: swap;
+      }
+      @font-face {
+        font-family: "Bricolage Grotesque";
+        src: url("assets/fonts/bricolage_extrabold.ttf") format("truetype");
+        font-weight: 800;
+        font-style: normal;
+        font-display: swap;
+      }
+      :root {
+        color-scheme: dark;
+        --sunken: #000103;
+        --bg: #01040a;
+        --card: #0c131d;
+        --raised: #161e2a;
+        --line: #262e3b;
+        --line-strong: #434e5e;
+        --ink: #f1f5fc;
+        --ink-label: #d3dae4;
+        --ink-muted: #a7b0be;
+        --ink-subtle: #778190;
+        --accent: #af5233;
+        --accent-bright: #d97757;
+        --accent-deep: #6d2b15;
+        --mark: #f4cc64;
+        --mark-dim: #bd9946;
+        --gold-tint: #252218;
+        --gold-line: #937c40;
+        --ok: #52cd86;
+        --urgent: #f98f2b;
+        --danger: #e6443a;
+        /* The 1px top edge of a raised panel: a highlight, not a shadow. */
+        --edge: rgba(255, 255, 255, 0.07);
+
+        --radius-sm: 8px;
+        --radius-control: 12px;
+        --radius-lg: 16px;
+        --radius-xl: 20px;
+        --radius-panel: 24px;
+        --control-min: 44px;
+        --action-height: 56px;
+        --field-height: 48px;
+
+        --gutter: 24px;
+        --top-gutter: 12px;
+        --section-gap: 20px;
+        --label-gap: 10px;
+        --gap: 12px;
+        --gap-sm: 8px;
+        --panel-pad: 16px;
+
+        --text-micro: 10px;
+        --text-label: 11px;
+        --text-body: 13px;
+        --text-tier: 15px;
+        --text-title: 17px;
+        --text-figure: 19px;
+        --text-figure-lg: 22px;
+        --text-page-title: 36px;
+
+        --font-sans: "Figtree", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        --font-display: "Bricolage Grotesque", var(--font-sans);
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --motion: 180ms cubic-bezier(0.16, 1, 0.3, 1);
       }
       * { box-sizing: border-box; }
+      html { background: var(--bg); }
       body {
         margin: 0;
         background: var(--bg);
-        color: var(--text);
-        font: 14px/1.4 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: var(--ink);
+        font: 400 var(--text-body)/1.55 var(--font-sans);
+        -webkit-tap-highlight-color: transparent;
       }
       main {
         max-width: 980px;
         margin: 0 auto;
-        padding: 24px;
+        padding: var(--section-gap) var(--gutter) var(--gutter);
       }
-      header {
+      /* PageHeader: the mark, the wordmark over its meta line, the status at the end,
+         and one hairline under the row spanning the page. */
+      /* PageHeader: the band spans the window and its hairline goes with it; the
+         content keeps the same 980 px column as the page below. */
+      .page-header { border-bottom: 1px solid var(--line); }
+      .page-header-inner {
+        max-width: 980px;
+        margin: 0 auto;
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         justify-content: space-between;
-        gap: 16px;
-        margin-bottom: 18px;
+        gap: var(--gap);
+        padding: var(--top-gutter) var(--gutter) var(--gap);
       }
       .brand {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: var(--gap);
+        min-width: 0;
       }
-      .brand img {
-        width: 40px;
-        height: 40px;
-        border-radius: 9px;
+      /* The badge is brand art, not a control: a framed mark with a 2px ember ring,
+         tilted six degrees, the art turned back upright inside it. */
+      .brand-mark {
+        width: 52px;
+        height: 52px;
         flex: 0 0 auto;
+        background: var(--card);
+        border-radius: var(--radius-lg);
+        box-shadow: 0 0 0 2px var(--accent-bright);
+        overflow: hidden;
+        transform: rotate(-6deg);
+      }
+      .brand-mark img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        transform: rotate(6deg) scale(1.12);
       }
       h1 {
         margin: 0;
-        font-size: 22px;
-        font-weight: 650;
+        font: 900 clamp(var(--text-figure-lg), 4vw, var(--text-page-title))/1.1 var(--font-sans);
+        text-transform: uppercase;
+        letter-spacing: -0.055em;
+        transform: scaleX(0.92);
+        transform-origin: left center;
       }
       .subtle {
-        color: var(--muted);
-        font-size: 13px;
+        color: var(--ink-muted);
+        font-size: var(--text-label);
+        line-height: 1.4;
       }
       .update-notice {
         display: inline-block;
-        margin: 2px 0 4px;
+        margin: 4px 0 2px;
         padding: 2px 10px;
-        border: 1px solid #f4cc64;
+        border: 1px solid var(--gold-line);
         border-radius: 999px;
-        color: #f4cc64;
-        font-size: 12px;
+        background: var(--gold-tint);
+        color: var(--mark);
+        font-size: var(--text-label);
         font-weight: 600;
         text-decoration: none;
+        transition: border-color var(--motion);
       }
+      .update-notice:hover { border-color: var(--mark); }
       .update-notice[hidden] { display: none; }
-      .update-notice:hover { background: rgba(244, 204, 100, 0.12); }
 
+      /* LiveDot: the dot carries the state, the word stays neutral. */
       .pill {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        min-width: 132px;
-        justify-content: center;
-        border: 1px solid var(--line);
-        border-radius: 999px;
-        background: var(--panel);
-        padding: 7px 12px;
-        font-weight: 650;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--ink-label);
+        font-size: var(--text-label);
+        font-weight: 600;
+        letter-spacing: 0;
       }
       .dot {
-        width: 9px;
-        height: 9px;
+        width: 6px;
+        height: 6px;
         border-radius: 50%;
-        background: var(--bad);
+        background: var(--ink-subtle);
       }
       .ok .dot { background: var(--ok); }
-      .bad .dot { background: var(--bad); }
-      .ok { color: var(--ok); }
-      .bad { color: var(--bad); }
+      .bad .dot { background: var(--danger); }
+
+      /* A notice is a panel, not a stripe: the icon carries what kind of trouble it is. */
       .warning {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 14px;
-        margin: -4px 0 16px;
-        padding: 12px 14px;
-        border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
-        border-left: 4px solid var(--warn);
-        border-radius: 8px;
-        background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+        align-items: flex-start;
+        gap: var(--gap);
+        margin: 0 0 var(--section-gap);
+        padding: var(--gap) var(--panel-pad);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-panel);
+        background: var(--card);
+        box-shadow: inset 0 1px 0 var(--edge);
+        font-size: var(--text-body);
+        color: var(--ink-muted);
+      }
+      .warning > div { flex: 1 1 auto; min-width: 0; }
+      .warning .icon {
+        width: 20px;
+        height: 20px;
+        flex: 0 0 auto;
+        margin-top: 2px;
+        color: var(--ink-subtle);
       }
       .warning strong {
         display: block;
         margin-bottom: 2px;
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-size: var(--text-tier);
+        font-weight: 700;
+        line-height: 1.3;
       }
       .warning .hint {
-        color: var(--muted);
-        font-size: 13px;
+        color: var(--ink-subtle);
+        font-size: var(--text-label);
         margin-top: 4px;
       }
       .warning code {
-        color: var(--text);
-        font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: var(--ink);
+        font: var(--text-label)/1.4 var(--font-mono);
         text-align: right;
         white-space: pre-wrap;
       }
       [hidden] { display: none !important; }
-      .grid {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 12px;
-        margin-bottom: 16px;
-      }
-      .metric,
-      .panel {
-        background: var(--panel);
-        border: 1px solid var(--line);
-        border-radius: 8px;
-      }
-      .metric {
-        padding: 14px;
-        min-height: 82px;
-      }
-      .metric .label {
-        color: var(--muted);
-        font-size: 12px;
+
+      /* The page's sections: a tracked label above a settings panel, or a display-face
+         heading above a divided panel. */
+      .section { margin-bottom: var(--section-gap); }
+      .section-label {
+        margin: 0 0 var(--label-gap);
+        font: 600 var(--text-label)/1.4 var(--font-sans);
+        letter-spacing: 0.12em;
         text-transform: uppercase;
-        letter-spacing: .04em;
+        color: var(--ink-muted);
       }
-      .metric .value {
-        margin-top: 8px;
-        font-size: 26px;
-        font-weight: 700;
-      }
-      .layout {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) minmax(300px, 0.75fr);
-        gap: 16px;
-      }
-      .panel h2 {
-        margin: 0;
-        padding: 13px 14px;
-        border-bottom: 1px solid var(--line);
-        font-size: 14px;
-        font-weight: 650;
+      .section-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 8px;
+        gap: var(--gap-sm);
+        min-height: var(--control-min);
+        margin-bottom: 4px;
       }
-      .btn {
-        font: inherit;
-        font-size: 12px;
-        font-weight: 500;
-        color: var(--muted);
-        background: transparent;
+      .section-title {
+        margin: 0;
+        font-family: var(--font-display);
+        font-weight: 800;
+        font-size: var(--text-figure);
+        line-height: 1.2;
+        letter-spacing: -0.02em;
+        color: var(--ink-label);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0;
+        margin-bottom: var(--section-gap);
+        background: var(--card);
         border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 3px 10px;
+        border-radius: var(--radius-panel);
+        box-shadow: inset 0 1px 0 var(--edge);
+        overflow: hidden;
+      }
+      .metric { padding: var(--panel-pad); border-left: 1px solid var(--line); }
+      .metric:first-child { border-left: 0; }
+      .metric .label {
+        color: var(--ink-muted);
+        font-size: var(--text-label);
+        font-weight: 400;
+        letter-spacing: 0;
+      }
+      .metric .value {
+        margin-top: 6px;
+        font-family: var(--font-display);
+        font-weight: 800;
+        font-size: var(--text-figure-lg);
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        font-variant-numeric: tabular-nums;
+        color: var(--ink);
+      }
+      .layout > .section:last-child { margin-bottom: 0; }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(300px, 0.75fr);
+        gap: var(--section-gap);
+        align-items: start;
+      }
+      .panel {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-panel);
+        box-shadow: inset 0 1px 0 var(--edge);
+        overflow: hidden;
+      }
+      /* A well sits below the page: the log is read in the dark, not on a card. */
+      .panel--well { background: var(--sunken); box-shadow: none; }
+      .btn {
+        font: 600 var(--text-body)/1 var(--font-sans);
+        color: var(--ink);
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: var(--radius-control);
+        min-height: var(--control-min);
+        padding: 0 var(--panel-pad);
         cursor: pointer;
+        transition: background var(--motion), border-color var(--motion), transform var(--motion);
       }
-      .btn:hover {
-        color: var(--text);
-        border-color: var(--muted);
+      .btn:hover { background: var(--raised); border-color: var(--line-strong); }
+      .btn:active { transform: scale(0.97); }
+      .btn:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
+      .btn:disabled { color: var(--ink-subtle); }
+      .btn-primary {
+        min-height: var(--field-height);
+        background: var(--accent);
+        border-color: var(--accent);
+        color: var(--ink);
+        font-size: var(--text-tier);
       }
+      .btn-primary:hover { background: var(--accent); border-color: var(--accent-bright); }
+      .btn-ghost {
+        min-height: var(--control-min);
+        padding: 0 var(--gap-sm);
+        margin-right: calc(-1 * var(--gap-sm));
+        background: transparent;
+        border-color: transparent;
+        color: var(--ink-label);
+        font-size: var(--text-label);
+      }
+      .btn-ghost:hover { background: var(--raised); border-color: transparent; }
+
       #activeJobs,
       #log {
         min-height: 160px;
         max-height: 420px;
         overflow: auto;
+        scrollbar-width: thin;
+        scrollbar-color: var(--line-strong) transparent;
       }
       #log {
         margin: 0;
-        padding: 12px 14px;
+        padding: var(--gap) var(--panel-pad);
         white-space: pre-wrap;
-        font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font: 400 var(--text-label)/1.5 var(--font-mono);
+        color: var(--ink-muted);
       }
       .job {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
-        gap: 8px;
-        padding: 12px 14px;
+        gap: var(--gap-sm);
+        padding: var(--gap) var(--panel-pad);
         border-bottom: 1px solid var(--line);
       }
       .job:last-child { border-bottom: 0; }
       .job-title {
-        font-weight: 650;
+        font-weight: 600;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
       .job-meta {
-        color: var(--muted);
-        font-size: 12px;
+        color: var(--ink-muted);
+        font-size: var(--text-label);
         margin-top: 3px;
       }
       .tag {
         align-self: start;
         border: 1px solid var(--line);
         border-radius: 999px;
-        padding: 3px 8px;
-        font-size: 12px;
+        padding: 2px 8px;
+        font-size: var(--text-label);
+        font-weight: 600;
+        color: var(--ink-muted);
       }
-      .tag.challenge { color: var(--warn); }
+      .tag.challenge { color: var(--urgent); border-color: var(--urgent); }
+      /* Empty states: one muted line centred in a dashed 96px box, and the panel it
+       * stands in gives up its fill so the box is the only thing drawn. */
+      .panel:has(#activeJobs > .empty),
+      .panel--well:has(#log:empty) {
+        background: transparent;
+        border-style: dashed;
+        box-shadow: none;
+      }
+      #activeJobs:has(> .empty) {
+        display: grid;
+        place-items: center;
+        min-height: 0;
+        height: 96px;
+      }
       .empty {
-        color: var(--muted);
-        padding: 18px 14px;
+        color: var(--ink-subtle);
+        font-size: var(--text-label);
+        padding: 0;
       }
-      .settings {
-        margin-bottom: 16px;
-      }
-      .settings form {
+      .panel--well:has(#log:empty) #log { display: none; }
+      .log-empty { display: none; }
+      .panel--well:has(#log:empty) .log-empty {
         display: grid;
-        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
-        align-items: end;
-        gap: 12px;
-        padding: 12px 14px;
+        place-items: center;
+        height: 96px;
+        color: var(--ink-subtle);
+        font-size: var(--text-label);
       }
-      .settings label {
-        display: grid;
-        gap: 4px;
-        color: var(--muted);
-        font-size: 12px;
+
+      /* The settings disclosure: closed until asked for, and the choice is remembered. */
+      .disclosure { margin-bottom: var(--section-gap); }
+      .disclosure > summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: var(--control-min);
+        margin: 0 0 var(--label-gap);
+        list-style: none;
+        cursor: pointer;
+        font: 600 var(--text-label)/1.4 var(--font-sans);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--ink-muted);
       }
-      .settings input {
-        font: inherit;
-        color: var(--text);
-        background: var(--bg);
-        border: 1px solid var(--line);
-        border-radius: 6px;
-        padding: 6px 8px;
+      .disclosure > summary::-webkit-details-marker { display: none; }
+      .disclosure > summary::after {
+        content: "";
+        width: 8px;
+        height: 8px;
+        margin-right: 4px;
+        border-right: 2px solid var(--ink-subtle);
+        border-bottom: 2px solid var(--ink-subtle);
+        transform: rotate(45deg);
+        transition: transform var(--motion);
+      }
+      .disclosure[open] > summary::after { transform: rotate(-135deg); }
+      .disclosure > summary:focus-visible {
+        outline: 2px solid var(--accent-bright);
+        outline-offset: 2px;
+      }
+      .disclosure .settings + .settings { margin-top: var(--section-gap); }
+
+      /* A settings group: rows inside one panel, a hairline between them and none at the
+         group's edges. Label left; the value, the control or the action on the right. */
+      .row {
+        display: flex;
+        align-items: center;
+        gap: var(--gap);
+        min-height: 52px;
+        padding: 0 var(--panel-pad);
+      }
+      .row + .row,
+      .row + .trusted-input,
+      .trusted-input + .trusted-input { border-top: 1px solid var(--line); }
+      .row-label {
+        flex: 0 0 auto;
+        font-size: var(--text-body);
+        font-weight: 600;
+        color: var(--ink-label);
+      }
+      .row input {
+        flex: 1 1 auto;
         min-width: 0;
+        min-height: 52px;
+        margin-left: var(--gap);
+        padding: 0;
+        background: transparent;
+        border: 0;
+        border-radius: 0;
+        font: 400 var(--text-body)/1.4 var(--font-sans);
+        color: var(--ink);
+        text-align: right;
+        text-transform: none;
+        letter-spacing: 0;
       }
-      .settings .btn {
-        font-size: 13px;
-        padding: 6px 14px;
+      .row input::placeholder { color: var(--ink-subtle); }
+      /* The row is the field: focus is a 2px rule under the value, not a box. */
+      .row input:focus-visible {
+        outline: none;
+        box-shadow: inset 0 -2px 0 var(--accent-bright);
+      }
+      .row--action {
+        justify-content: flex-end;
+        padding-top: var(--gap-sm);
+        padding-bottom: var(--gap-sm);
       }
       .trusted-input {
         display: flex;
         align-items: flex-start;
-        gap: 9px;
-        padding: 12px 14px;
-        color: var(--muted);
-        font-size: 12px;
+        gap: var(--gap);
+        padding: 14px var(--panel-pad);
+        color: var(--ink-muted);
+        font-size: var(--text-body);
+        line-height: 1.5;
         cursor: pointer;
       }
-      .trusted-input input {
-        margin: 2px 0 0;
+      .trusted-input .row-text { flex: 1 1 auto; min-width: 0; }
+      /* The suite's toggle: a 44 x 26 pill, ember when on, a sunken well inside a
+       * hairline when off, a 20px thumb 2px in. Drawn, not the browser's light box. */
+      .trusted-input input[type="checkbox"] {
+        appearance: none;
+        position: relative;
         flex: 0 0 auto;
-        accent-color: var(--ok);
+        margin: 1px 0 0 auto;
+        width: 44px;
+        height: 26px;
+        border: 1px solid var(--line);
+        border-radius: 13px;
+        background: var(--sunken);
+        cursor: pointer;
+        transition: background var(--motion), border-color var(--motion);
       }
-      .trusted-input strong {
-        color: var(--text);
-        font-weight: 600;
+      .trusted-input input[type="checkbox"]::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: var(--ink-subtle);
+        transition: transform var(--motion), background var(--motion);
       }
-      .trusted-input code {
-        color: var(--text);
+      .trusted-input input[type="checkbox"]:checked {
+        background: var(--accent);
+        border-color: var(--accent);
       }
+      .trusted-input input[type="checkbox"]:checked::after {
+        transform: translateX(18px);
+        background: var(--ink);
+      }
+      .trusted-input input[type="checkbox"]:focus-visible {
+        outline: 2px solid var(--accent-bright);
+        outline-offset: 2px;
+      }
+      .trusted-input strong { color: var(--ink); font-weight: 600; }
+      .trusted-input code { color: var(--ink-label); font-family: var(--font-mono); }
       .settings-foot {
-        padding: 0 14px 12px;
-        color: var(--muted);
-        font-size: 12px;
+        padding: 0 var(--panel-pad) var(--panel-pad);
+        color: var(--ink-subtle);
+        font-size: var(--text-label);
       }
       .settings-foot code {
-        font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font: var(--text-label)/1.4 var(--font-mono);
+        color: var(--ink-muted);
       }
       .settings-warning {
-        color: var(--warn);
-        padding: 0 14px 12px;
-        font-size: 13px;
+        color: var(--urgent);
+        padding: 0 var(--panel-pad) var(--gap);
+        font-size: var(--text-body);
       }
       @media (max-width: 780px) {
-        main { padding: 16px; }
-        header,
-        .warning,
-        .layout { grid-template-columns: 1fr; display: grid; }
+        :root { --gutter: 16px; }
+        header { gap: var(--gap-sm) var(--gap); }
+        .layout { grid-template-columns: 1fr; }
         .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .metric:nth-child(3),
+        .metric:nth-child(4) { border-top: 1px solid var(--line); }
+        .metric:nth-child(3) { border-left: 0; }
         .settings form { grid-template-columns: 1fr; }
+        .warning { flex-wrap: wrap; }
         .warning code { white-space: normal; }
+      }
+      @media (max-width: 520px) {
+        /* The header gives up badge size before it gives up a word. */
+        .brand-mark { width: 44px; height: 44px; }
+        .warning code { text-align: left; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; animation: none !important; }
       }
     </style>
   </head>
   <body>
-    <main>
-      <header>
+    <header class="page-header">
+      <div class="page-header-inner">
         <div class="brand">
-          <img src="icons/icon-128.png" alt="Poliswag Passport" />
+          <span class="brand-mark"><img src="icons/icon-128.png" alt="PoliswagPTCAuth" /></span>
           <div>
-            <h1>Poliswag Passport</h1>
+            <h1>PoliswagPTCAuth</h1>
             <a id="updateNotice" class="update-notice" target="_blank" rel="noopener noreferrer" hidden></a>
             <div class="subtle">Keep this tab open while Dragonite is running.</div>
           </div>
         </div>
         <div id="status" class="pill bad"><span class="dot"></span><span>disconnected</span></div>
-      </header>
+      </div>
+    </header>
 
+    <main>
       <section id="serverWarning" class="warning" role="status" aria-live="polite">
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h.01"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><path d="m2 2 20 20"/></svg>
         <div>
           <strong id="serverWarningTitle">Server disconnected</strong>
-          <span id="serverWarningText">Run Poliswag Passport before using Dragonite.</span>
+          <span id="serverWarningText">Run PoliswagPTCAuth before using Dragonite.</span>
           <div id="serverWarningHint" class="hint"></div>
         </div>
         <code id="startCommand">./poliswag-passport</code>
       </section>
 
       <section id="permissionsWarning" class="warning" role="alert" hidden>
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
         <div>
           <strong>Host permissions required</strong>
-          <span>Grant site access so Poliswag Passport can automate PTC logins and connect to the local helper.</span>
+          <span>Grant site access so PoliswagPTCAuth can automate PTC logins and connect to the local helper.</span>
         </div>
         <button id="grantPermissions" class="btn" type="button">Grant permissions</button>
       </section>
 
-      <section class="panel settings" aria-label="Helper settings">
-        <h2>Helper</h2>
-        <form id="helperForm" autocomplete="off">
-          <label>Helper URL
-            <input id="helperUrlInput" type="text" spellcheck="false" placeholder="empty = local helper (127.0.0.1)" />
-          </label>
-          <label>Worker token
-            <input id="workerTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="only for a remote helper" />
-          </label>
-          <button class="btn" type="submit">Save</button>
-        </form>
-        <div id="helperSettingsWarning" class="settings-warning" role="alert" hidden></div>
-        <div class="settings-foot">
-          e.g. <code>ws://192.168.1.10:5090</code> or <code>wss://passport.example.com/ws</code> · worker ID <code id="workerId"></code> <span id="helperSettingsMsg"></span>
-        </div>
-      </section>
+      <details id="settingsPanel" class="disclosure">
+        <summary>Settings</summary>
 
-      <section class="panel settings" aria-label="Input settings">
-        <h2>Input</h2>
-        <label class="trusted-input">
-          <input id="trustedInput" type="checkbox" />
-          <span>
-            <strong>Trusted input</strong> — send real clicks and keystrokes through
-            <code>chrome.debugger</code>. The page sees <code>isTrusted</code> events, which page
-            scripts cannot fake. Chrome shows a debugging infobar while a login runs, and DevTools
-            cannot be open on the login tab at the same time.
-          </span>
-        </label>
-        <label class="trusted-input">
-          <input id="manualLogin" type="checkbox" />
-          <span>
-            <strong>Manual login</strong> — open the login window, focus it and leave the form
-            alone so a person can type the credentials. The redirect is still watched, so the
-            login code goes back to Dragonite as usual. Use it to compare a human login with
-            the automated one on the same URL and route.
-          </span>
-        </label>
-      </section>
+        <section class="settings" aria-label="Helper settings">
+          <h2 class="section-label">Helper</h2>
+          <div class="panel">
+            <form id="helperForm" class="rows" autocomplete="off">
+              <label class="row">
+                <span class="row-label">Helper URL</span>
+                <input id="helperUrlInput" type="text" spellcheck="false" placeholder="empty = local helper (127.0.0.1)" />
+              </label>
+              <label class="row">
+                <span class="row-label">Worker token</span>
+                <input id="workerTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="only for a remote helper" />
+              </label>
+              <div class="row row--action">
+                <button class="btn btn-primary" type="submit">Save</button>
+              </div>
+            </form>
+            <div id="helperSettingsWarning" class="settings-warning" role="alert" hidden></div>
+            <div class="settings-foot">
+              e.g. <code>ws://192.168.1.10:5090</code> or <code>wss://passport.example.com/ws</code> · worker ID <code id="workerId"></code> <span id="helperSettingsMsg"></span>
+            </div>
+          </div>
+        </section>
+
+        <section class="settings" aria-label="Input settings">
+          <h2 class="section-label">Input</h2>
+          <div class="panel">
+            <label class="trusted-input">
+              <span class="row-text">
+                <strong>Trusted input</strong> — send real clicks and keystrokes through
+                <code>chrome.debugger</code>. The page sees <code>isTrusted</code> events, which page
+                scripts cannot fake. Chrome shows a debugging infobar while a login runs, and DevTools
+                cannot be open on the login tab at the same time.
+              </span>
+              <input id="trustedInput" type="checkbox" />
+            </label>
+            <label class="trusted-input">
+              <span class="row-text">
+                <strong>Manual login</strong> — open the login window, focus it and leave the form
+                alone so a person can type the credentials. The redirect is still watched, so the
+                login code goes back to Dragonite as usual. Use it to compare a human login with
+                the automated one on the same URL and route.
+              </span>
+              <input id="manualLogin" type="checkbox" />
+            </label>
+          </div>
+        </section>
+      </details>
 
       <section class="grid" aria-label="Session statistics">
         <div class="metric">
@@ -395,13 +707,21 @@
       </section>
 
       <section class="layout">
-        <div class="panel">
-          <h2>Active Jobs</h2>
-          <div id="activeJobs"><div class="empty">No active jobs.</div></div>
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">Recent Events</h2>
+            <button id="clearLog" class="btn btn-ghost" type="button">Clear</button>
+          </div>
+          <div class="panel panel--well">
+            <pre id="log"></pre>
+            <div class="log-empty">No events yet.</div>
+          </div>
         </div>
-        <div class="panel">
-          <h2>Recent Events <button id="clearLog" class="btn" type="button">Clear</button></h2>
-          <pre id="log"></pre>
+        <div class="section">
+          <div class="section-head"><h2 class="section-title">Active Jobs</h2></div>
+          <div class="panel">
+            <div id="activeJobs"><div class="empty">No active jobs.</div></div>
+          </div>
         </div>
       </section>
     </main>
@@ -411,6 +731,7 @@
     <script src="lib/helperUrl.js"></script>
     <script src="lib/version.js"></script>
     <script src="lib/proxies.js"></script>
+    <script src="lib/settingsPanel.js"></script>
     <script src="control.js"></script>
   </body>
 </html>

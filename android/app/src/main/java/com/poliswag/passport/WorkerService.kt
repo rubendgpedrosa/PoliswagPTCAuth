@@ -377,6 +377,9 @@ class WorkerService : Service(), SlotListener {
         prefs.addLoginMemorySample(result.memoryMb)
         noteRouteOutcome(finished, result)
         clearChallenge(finished)
+        // The main process sees every slot's result, local and remote: count it where it
+        // lands, not in each slot.
+        WorkerState.updateTally(prefs.tally.recordResult(result.status == Protocol.STATUS_SUCCESS))
 
         val payload = Protocol.serializeResult(
             id = result.jobId,
@@ -424,6 +427,7 @@ class WorkerService : Service(), SlotListener {
         val running = active[jobId] ?: return
         running.challenge = true
         publishChallenges()
+        WorkerState.updateTally(prefs.tally.recordChallenge())
         WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — challenge after ${formatElapsed(running.startedAt)}")
         try {
             webSocket?.send(Protocol.serializeChallenge(jobId))
@@ -564,6 +568,7 @@ class WorkerService : Service(), SlotListener {
         )
         return NotificationCompat.Builder(this, CHANNEL_STATUS)
             .setSmallIcon(R.drawable.ic_notification)
+            .setColor(Ui.ACCENT)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
             .setOngoing(true)
@@ -609,6 +614,9 @@ class WorkerService : Service(), SlotListener {
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_CHALLENGE)
             .setSmallIcon(R.drawable.ic_notification)
+            // The same urgent tone the captcha screen uses, so the notification and the
+            // screen it opens read as one thing.
+            .setColor(Ui.URGENT)
             .setContentTitle("PTC challenge needs attention")
             .setContentText("Tap to solve captcha for $username")
             .setPriority(NotificationCompat.PRIORITY_HIGH)

@@ -97,6 +97,9 @@ class WorkerPreferences(context: Context) {
             return generated
         }
 
+    /** Today's login results, persisted per local day (see [DailyTally]). */
+    val tally: DailyTally by lazy(LazyThreadSafetyMode.NONE) { DailyTally(prefs) }
+
     /**
      * Drops keys that older versions wrote and this one no longer reads. They can
      * hold cookie values, so remove them once instead of leaving them on disk.
@@ -117,10 +120,10 @@ class WorkerPreferences(context: Context) {
         private const val KEY_PROXIES = "proxies"
         private const val KEY_PROXY_INDEX = "proxy_index"
         private const val KEY_PARALLEL = "parallel_logins"
+        private const val KEY_REUSE_IMPERVA_COOKIES = "reuse_imperva_cookies"
         private const val KEY_PROXY_COOLDOWN = "proxy_cooldown_minutes"
         private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
         private const val KEY_LATEST_VERSION = "latest_version"
-        private const val KEY_REUSE_IMPERVA_COOKIES = "reuse_imperva_cookies"
         private const val MEMORY_SAMPLES_KEPT = 10
         private const val ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
         private val random = SecureRandom()
