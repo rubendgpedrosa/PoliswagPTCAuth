@@ -389,6 +389,8 @@ values.
 | `LOCAL_WORKERS` | `true` (`false` in Docker) | Lets the extension on the helper's own PC connect without the token. |
 | `UPDATE_CHECK` | `true` | One time each day, the helper gets the newest version from this project's GitHub releases. When it is newer, the helper writes it in the log and tells the app and the extension. They then show an "update available" notice. Set `false` to stop the check. |
 | `PROXIES_FILE` | not set | A file with the proxy list for the workers, one proxy per line. A `LOCAL` line is the worker's own connection. The helper sends the list to each worker when it connects, and again within 30 seconds after the file changes. The workers then use this list in place of their own. |
+| `DISCORD_WEBHOOK_URL` | not set | A Discord webhook. The helper sends one message to it for each captcha, with the address of the phone. |
+| `CAPTCHA_SCREEN_URL` | not set | A link to put in the captcha message, for example a page that shows the phone screen. |
 | `TLS_KEY`, `TLS_CERT`, `WSS_PORT` | made by `cert` | Your own certificate for secure connections, and its port (`5443`). |
 
 > [!CAUTION]
