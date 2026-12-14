@@ -607,3 +607,30 @@ func TestGraceExpiryCancelsOnReconnectedWorker(t *testing.T) {
 		t.Fatalf("unexpected message: %+v", msg)
 	}
 }
+
+func TestInvalidCredentialsNotTriedAgain(t *testing.T) {
+	ts, stats := newTestServer(2*time.Second, "")
+	defer ts.Close()
+	ext := stubExtension(t, ts.URL, func(job map[string]any) map[string]any {
+		if job["password"] == "good" {
+			return map[string]any{"status": "SUCCESS", "login_code": "c"}
+		}
+		return map[string]any{"status": "INVALID"}
+	})
+	defer ext.Close()
+
+	for i := 0; i < 2; i++ {
+		res, body := postLogin(t, ts.URL, JobPayload{Username: "ash", Password: "bad", URL: testJobURL}, nil)
+		if res.StatusCode != 400 || body["status"] != "INVALID" {
+			t.Fatalf("try %d: unexpected response: %d %+v", i, res.StatusCode, body)
+		}
+	}
+	if snap := stats.Snapshot(); snap.Total != 1 {
+		t.Fatalf("the second try ran a login: %+v", snap)
+	}
+	// A corrected password is a new pair and runs.
+	res, body := postLogin(t, ts.URL, JobPayload{Username: "ash", Password: "good", URL: testJobURL}, nil)
+	if res.StatusCode != 200 || body["status"] != "SUCCESS" {
+		t.Fatalf("new password: unexpected response: %d %+v", res.StatusCode, body)
+	}
+}
