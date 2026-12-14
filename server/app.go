@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -58,6 +59,10 @@ type App struct {
 	mu      sync.Mutex
 	workers map[string]*workerConn // connected workers by worker ID
 	owners  map[string]*workerConn // job ID -> connection it was dispatched on
+	// invalid holds username+password pairs that PTC refused. Dragonite retries them,
+	// and each retry is a real login that can rest the route. Hashed: no passwords kept.
+	// shortcut: in memory only, so a helper restart tries each one once more.
+	invalid map[[32]byte]bool
 
 	proxies       string // last text read from proxiesPath
 	proxiesLoaded bool
@@ -124,6 +129,7 @@ func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.L
 		grace:       defaultReconnectGrace,
 		workers:     make(map[string]*workerConn),
 		owners:      make(map[string]*workerConn),
+		invalid:     make(map[[32]byte]bool),
 	}
 }
 
@@ -200,6 +206,17 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	creds := sha256.Sum256([]byte(payload.Username + "\x00" + payload.Password))
+	a.mu.Lock()
+	knownInvalid := a.invalid[creds]
+	a.mu.Unlock()
+	if knownInvalid {
+		a.logger.Printf("[http] %s: these credentials were refused before, not trying again", payload.Username)
+		code, body := toHTTP(AuthResult{Status: "INVALID"})
+		sendJSON(w, code, body)
+		return
+	}
+
 	a.logger.Printf("[http] login-code request for %s from %s", payload.Username, r.RemoteAddr)
 	a.stats.RecordStarted()
 	id, resultCh := a.queue.Add(payload)
@@ -221,6 +238,11 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	}
 	a.release(id)
 	a.stats.RecordResult(result.Status)
+	if result.Status == "INVALID" {
+		a.mu.Lock()
+		a.invalid[creds] = true
+		a.mu.Unlock()
+	}
 	if result.Status == "CANCELLED" {
 		return // nobody is listening for the response
 	}

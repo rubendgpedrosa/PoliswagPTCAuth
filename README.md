@@ -218,6 +218,15 @@ The control tab and the Android app show the most likely cause.
 When no worker is connected, a login waits for a worker for 70 seconds. Then it
 stops. Make sure that a worker is connected.
 
+### An account has a wrong password
+
+When PTC refuses a username and password, the helper keeps a record of that pair.
+After that, the helper answers `INVALID` for that pair at once and does not log in.
+Dragonite can send that account again, but no login occurs. The record stays until
+the helper restarts.
+
+1. Correct the password in Dragonite. The helper logs in with a new password.
+
 ## Use it away from home (Tailscale)
 
 The worker and the helper can be on different networks. The easy method is a
