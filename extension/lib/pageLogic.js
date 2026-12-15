@@ -24,6 +24,7 @@
     'incapsula incident',
     'incident id',
     'please verify you are a human',
+    'verify you are human',
     'checking your browser',
     'browsing activity seemed unusual',
     'bot protection',
@@ -51,6 +52,41 @@
     'h-captcha',
   ];
 
+  // True for the hCaptcha frame request. It is rendered inside a cross-origin
+  // Imperva iframe, so the top document can neither see its text nor reliably see
+  // this request from page script. Workers watch network requests for it instead.
+  function isHCaptchaRequest(rawUrl) {
+    if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
+    let url;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    const host = url.hostname.toLowerCase();
+    if (host !== 'hcaptcha.com' && !host.endsWith('.hcaptcha.com')) return false;
+    return url.pathname.includes('hcaptcha.html');
+  }
+
+  // A short, value-free summary of an unrecognized or failed page for worker logs.
+  // Never includes form field values, cookies, or query strings.
+  function describePage(html, visibleText) {
+    const h = typeof html === 'string' ? html : '';
+    const text = (typeof visibleText === 'string' ? visibleText : '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
+    const titleMatch = h.match(/<title[^>]*>([^<]*)<\/title>/i);
+    const title = titleMatch ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+    const flags = [];
+    if (/type\s*=\s*["']?password/i.test(h)) flags.push('password');
+    if (/name\s*=\s*["']?(username|email)|id\s*=\s*["']?username/i.test(h)) flags.push('username');
+    if (/h-captcha|hcaptcha/i.test(h)) flags.push('hcaptcha');
+    if (/allow_submit|id\s*=\s*["']?accept/i.test(h)) flags.push('consent');
+    if (/aria-invalid\s*=\s*["']?true/i.test(h)) flags.push('invalid-field');
+    return `title="${title}" text="${text}" fields=${flags.join(',') || '-'}`;
+  }
+
   function classifyPage(html, visibleText) {
     const h = typeof html === 'string' ? html : '';
     const low = h.toLowerCase();
@@ -58,8 +94,23 @@
     if (extractLoginCode(h)) return 'success';
     if (HARD_BLOCK_MARKERS.some((marker) => text.includes(marker))) return 'blocked';
     if (CHALLENGE_MARKERS.some((marker) => text.includes(marker))) return 'challenge';
-    if (text.includes('your username or password is incorrect')) return 'invalid';
-    if (text.includes('your account has been disabled')) return 'invalid';
+    // Keep these phrases visible-text only: the HTML can carry unrelated strings in
+    // embedded scripts. Wording varies; cover common variants without matching the
+    // ordinary "forgot password" copy.
+    if (
+      text.includes('your username or password is incorrect') ||
+      text.includes('your account has been disabled') ||
+      text.includes('incorrect username or password') ||
+      text.includes('incorrect email or password') ||
+      text.includes('invalid username or password') ||
+      text.includes('invalid email or password') ||
+      text.includes('wrong username or password') ||
+      text.includes('username or password is incorrect') ||
+      text.includes('email or password is incorrect') ||
+      text.includes('incorrect password') ||
+      text.includes('invalid password') ||
+      text.includes('wrong password')
+    ) return 'invalid';
     if (text.includes('unable to log you in to this account')) return 'banned';
     // The login form may be one page with both fields or two steps (username first,
     // password after submit). PTC marks them with name/type, id or classes.
@@ -110,7 +161,9 @@
     return !/ERR_ABORTED|NS_BINDING_ABORTED|2152398850/.test(error || '');
   }
 
-  const api = { extractLoginCode, classifyPage, createStuckDetector, isLoadFailure };
+  const api = {
+    extractLoginCode, classifyPage, createStuckDetector, isLoadFailure, isHCaptchaRequest, describePage,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;
 })(typeof self !== 'undefined' ? self : globalThis);

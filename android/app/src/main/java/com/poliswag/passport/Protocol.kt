@@ -8,7 +8,8 @@ sealed class IncomingMessage {
         val id: String,
         val username: String,
         val password: String,
-        val url: String
+        val url: String,
+        val timeoutMs: Long = 70_000L
     ) : IncomingMessage()
 
     data class Cancel(
@@ -48,7 +49,8 @@ object Protocol {
                     id = id,
                     username = obj.optString("username", ""),
                     password = obj.optString("password", ""),
-                    url = obj.optString("url", "")
+                    url = obj.optString("url", ""),
+                    timeoutMs = obj.optLong("timeout_ms", 70_000L).takeIf { it > 0 } ?: 70_000L
                 )
             }
             "cancel" -> {
@@ -66,7 +68,15 @@ object Protocol {
         }
     }
 
-    fun serializeResult(id: String, status: String, loginCode: String? = null): String {
+    fun serializeResult(
+        id: String,
+        status: String,
+        loginCode: String? = null,
+        reason: String? = null,
+        category: String? = null,
+        routeFailed: Boolean = false,
+        engine: String? = null
+    ): String {
         val obj = JSONObject()
             .put("type", "result")
             .put("id", id)
@@ -74,13 +84,46 @@ object Protocol {
         if (!loginCode.isNullOrEmpty()) {
             obj.put("login_code", loginCode)
         }
+        if (!reason.isNullOrEmpty()) obj.put("reason", reason.take(240))
+        if (!category.isNullOrEmpty()) obj.put("category", category)
+        if (routeFailed) obj.put("route_failed", true)
+        if (!engine.isNullOrEmpty()) obj.put("engine", engine.take(80))
         return obj.toString()
+    }
+
+    /** Short machine-readable outcome label for helper statistics. */
+    fun outcomeCategory(status: String, reason: String?, routeFailed: Boolean): String {
+        if (status == STATUS_SUCCESS) return "success"
+        if (status == STATUS_INVALID) return "invalid"
+        if (status == STATUS_BANNED) return "banned"
+        val r = reason.orEmpty().lowercase()
+        return when {
+            r.contains("timeout") && (r.contains("local") || r.contains("queue")) -> "local_timeout"
+            r.contains("no captcha") -> "no_captcha"
+            r.contains("imperva") || r.contains("bot check") || r.contains("blocked") -> "blocked"
+            r.contains("proxy") && (r.contains("refused") || r.contains("could not") || r.contains("apply")) -> "proxy"
+            r.contains("page load error") -> "load_error"
+            r.contains("render process") -> "crashed"
+            routeFailed -> "route_failed"
+            r.isNotEmpty() -> "error"
+            else -> "unknown"
+        }
     }
 
     fun serializeChallenge(id: String): String {
         return JSONObject()
             .put("type", "challenge")
             .put("id", id)
+            .toString()
+    }
+
+    fun serializeCapabilities(engine: String, manualLogin: Boolean): String {
+        return JSONObject()
+            .put("type", "capabilities")
+            .put("client", "android")
+            .put("engine", engine.take(80))
+            .put("trusted_input", true)
+            .put("manual_login", manualLogin)
             .toString()
     }
 
@@ -98,7 +141,7 @@ object Protocol {
 
     // The token is never put in the URL: reverse proxies log URLs. It goes in the
     // Authorization header instead.
-    fun buildWebSocketUrl(baseUrl: String, workerId: String): String {
+    fun buildWebSocketUrl(baseUrl: String, workerId: String, client: String? = null): String {
         val trimmed = baseUrl.trim()
         require(trimmed.startsWith("ws://", ignoreCase = true) || trimmed.startsWith("wss://", ignoreCase = true)) {
             "Helper URL must start with ws:// or wss://"
@@ -109,6 +152,9 @@ object Protocol {
             .append(sep)
             .append("worker=")
             .append(encodedWorker)
+        if (!client.isNullOrBlank()) {
+            sb.append("&client=").append(encodeQueryParam(client))
+        }
         return sb.toString()
     }
 

@@ -19,6 +19,14 @@ class ProtocolTest {
         assertEquals("ash", job.username)
         assertEquals("secret", job.password)
         assertEquals("https://access.pokemon.com/login", job.url)
+        assertEquals(70_000L, job.timeoutMs)
+    }
+
+    @Test
+    fun parseIncoming_readsJobTimeout() {
+        val raw = """{"type":"job","id":"j","username":"u","password":"p","url":"https://access.pokemon.com/login","timeout_ms":45000}"""
+        val job = Protocol.parseIncoming(raw) as IncomingMessage.Job
+        assertEquals(45_000L, job.timeoutMs)
     }
 
     @Test
@@ -71,10 +79,51 @@ class ProtocolTest {
     }
 
     @Test
+    fun serializeResult_includesReasonCategoryRouteAndEngine() {
+        val json = JSONObject(Protocol.serializeResult(
+            "id", Protocol.STATUS_ERROR, reason = "blocked by Imperva", category = "blocked",
+            routeFailed = true, engine = "android-webview 130"
+        ))
+        assertEquals("blocked by Imperva", json.getString("reason"))
+        assertEquals("blocked", json.getString("category"))
+        assertTrue(json.getBoolean("route_failed"))
+        assertEquals("android-webview 130", json.getString("engine"))
+    }
+
+    @Test
+    fun outcomeCategory_namesCommonFailures() {
+        assertEquals("success", Protocol.outcomeCategory("SUCCESS", null, false))
+        assertEquals("local_timeout", Protocol.outcomeCategory("ERROR", "local 70s timeout", false))
+        assertEquals("no_captcha", Protocol.outcomeCategory("ERROR", "bot-check page with no captcha", false))
+        assertEquals("blocked", Protocol.outcomeCategory("ERROR", "blocked by Imperva", true))
+        assertEquals("proxy", Protocol.outcomeCategory("ERROR", "proxy host refused the username/password", true))
+        assertEquals("load_error", Protocol.outcomeCategory("ERROR", "page load error (-6)", true))
+        assertEquals("route_failed", Protocol.outcomeCategory("ERROR", null, true))
+    }
+
+    @Test
     fun serializeChallenge_formatsExpectedJson() {
         val json = JSONObject(Protocol.serializeChallenge("job-999"))
         assertEquals("challenge", json.getString("type"))
         assertEquals("job-999", json.getString("id"))
+    }
+
+    @Test
+    fun serializeCapabilities_identifiesAndroidWorker() {
+        val json = JSONObject(Protocol.serializeCapabilities("android-webview 130.0", manualLogin = true))
+        assertEquals("capabilities", json.getString("type"))
+        assertEquals("android", json.getString("client"))
+        assertEquals("android-webview 130.0", json.getString("engine"))
+        assertTrue(json.getBoolean("trusted_input"))
+        assertTrue(json.getBoolean("manual_login"))
+    }
+
+    @Test
+    fun buildWebSocketUrl_appendsWorkerAndClient() {
+        assertEquals(
+            "wss://passport.example.com/ws?worker=android-abc123&client=android",
+            Protocol.buildWebSocketUrl("wss://passport.example.com/ws", "android-abc123", "android")
+        )
     }
 
     @Test

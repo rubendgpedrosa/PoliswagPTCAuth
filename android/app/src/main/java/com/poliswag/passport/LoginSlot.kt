@@ -15,7 +15,7 @@ import android.os.SystemClock
 /** What a slot reports back while it runs a login. Always called on the main thread. */
 interface SlotListener {
     fun onSlotState(slot: Int, jobId: String, state: String)
-    fun onSlotChallenge(slot: Int, jobId: String)
+    fun onSlotChallenge(slot: Int, jobId: String, manual: Boolean = false)
     fun onSlotLog(slot: Int, message: String)
     fun onSlotResult(slot: Int, result: JobResult)
 }
@@ -46,13 +46,14 @@ class LocalSlot(
             job = job,
             proxy = proxy,
             reuseImpervaCookies = WorkerPreferences(context).reuseImpervaCookies,
+            manualLogin = WorkerPreferences(context).manualLogin,
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 listener.onSlotResult(index, result)
             },
             onChallenge = { jobId, session ->
                 WorkerState.setChallengeSession(session)
-                listener.onSlotChallenge(index, jobId)
+                listener.onSlotChallenge(index, jobId, session.manual)
             },
             onStateChange = { jobId, state -> listener.onSlotState(index, jobId, state) },
             onLog = { message -> listener.onSlotLog(index, message) }
@@ -115,7 +116,8 @@ class RemoteSlot(
 
     override fun start(job: IncomingMessage.Job, proxy: ProxyEntry?) {
         jobId = job.id
-        val data = SlotMessages.startBundle(job, proxy, WorkerPreferences(context).reuseImpervaCookies)
+        val prefs = WorkerPreferences(context)
+        val data = SlotMessages.startBundle(job, proxy, prefs.reuseImpervaCookies, prefs.manualLogin)
         startData = data
         heardBack = false
         resent = false
@@ -223,7 +225,9 @@ class RemoteSlot(
         heardBack = true
         when (msg.what) {
             SlotMessages.STATE -> listener.onSlotState(index, id, data.getString(SlotMessages.KEY_STATE) ?: "")
-            SlotMessages.CHALLENGE -> listener.onSlotChallenge(index, id)
+            SlotMessages.CHALLENGE -> listener.onSlotChallenge(
+                index, id, data.getBoolean(SlotMessages.KEY_MANUAL, false)
+            )
             SlotMessages.LOG -> listener.onSlotLog(index, data.getString(SlotMessages.KEY_TEXT) ?: "")
             SlotMessages.RESULT -> {
                 jobId = null

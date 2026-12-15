@@ -58,7 +58,7 @@ All messages are JSON text frames.
 Helper → worker:
 
 ```json
-{"type": "job", "id": "<uuid>", "username": "…", "password": "…", "url": "https://access.pokemon.com/…"}
+{"type": "job", "id": "<uuid>", "username": "…", "password": "…", "url": "https://access.pokemon.com/…", "timeout_ms": 70000}
 {"type": "cancel", "id": "<uuid>", "status": "TIMEOUT | CANCELLED | ERROR"}
 {"type": "info", "helper_version": "1.2.0", "latest_version": "1.3.0"}
 {"type": "proxies", "proxies": "LOCAL\nhttp://user:pass@host:port\n"}
@@ -77,23 +77,42 @@ automatically. An empty list means the worker's own connection only. The worker 
 its own list with it. The helper sends it when a worker connects, before any job, and
 again when the file changes. Without `PROXIES_FILE` the helper never sends it. The
 list can hold proxy passwords: it goes only to workers that gave the token.
+Optional trailing hints `TZ=<IANA timezone>` and `LANG=<locale>` may follow a proxy
+line; the extension uses them for CDP timezone/locale/Accept-Language emulation.
 
 - `url` is always `https://access.pokemon.com/…`. Workers must still check this
   and answer `ERROR` otherwise.
+- `timeout_ms` is the helper's job time limit. Workers use it for their local
+  watchdog and queue expiry so a login does not linger after the caller gave up.
 - `cancel`: the helper gave up on the job. Close its page. Do **not** send a
   result for it.
 
 Worker → helper:
 
 ```json
-{"type": "result", "id": "<uuid>", "status": "SUCCESS | INVALID | BANNED | ERROR", "login_code": "<code, SUCCESS only>", "route_failed": false}
+{"type": "result", "id": "<uuid>", "status": "SUCCESS | INVALID | BANNED | ERROR", "login_code": "<code, SUCCESS only>", "route_failed": false, "reason": "…", "category": "…", "engine": "…"}
 {"type": "challenge", "id": "<uuid>"}
+{"type": "capabilities", "client": "extension | android", "engine": "…", "trusted_input": true, "manual_login": false}
 ```
 
-- `route_failed` (optional, Android): true when the proxy or connection itself failed.
+- `capabilities` (optional): sent right after connecting (and after changing settings
+  in the extension) to advertise the worker type and input mode. The helper prefers
+  a real-browser extension worker over an Android WebView worker when both are
+  available, and prefers an extension with trusted input or manual login over a
+  synthetic-input extension. The same `client` value may also be sent as the
+  `client` query parameter on the WebSocket URL.
+
+- `route_failed` (optional): true when the proxy or connection itself failed.
   This is a main-frame HTTP 403/429/503 from the login site or a page load error. The
   worker rests that route for its cooldown and sends it no more logins. A page that
   stays unrecognized for 25 s ends the job with `ERROR` but does not rest the route.
+- `reason` (optional): short human-readable detail for logs and diagnostics (for
+  example "blocked by Imperva (Error 15)" or "local queue timeout").
+- `category` (optional): short machine-readable outcome label for helper statistics
+  (`success`, `invalid`, `banned`, `blocked`, `no_captcha`, `proxy`, `local_timeout`,
+  `load_error`, `unknown_page`, `crashed`, …).
+- `engine` (optional): browser engine label, for example `android-webview 130.0…`.
+  The helper groups statistics by it.
 
 - `challenge`: a captcha/bot check needs a human. Only used for stats; the job
   stays open until a `result` or a `cancel`.
@@ -121,7 +140,13 @@ Worker → helper:
      send `challenge` once, then keep watching.
    - `invalid` → result `INVALID`. `banned` → result `BANNED`.
    - `success` → result `SUCCESS` with `extractLoginCode(html)`.
+   Watch hCaptcha frame requests too, because hCaptcha renders inside a cross-origin
+   Imperva iframe that the page script cannot see; a request to `hcaptcha.html` means
+   a person needs to solve it.
 4. Also watch top-level navigations. A `pokemongo://…,code=<code>` deep link, or
    any URL **not** on `access.pokemon.com` with `?code=` / `&code=`, is the login
    code: send `SUCCESS` and close the page.
 5. If the page cannot be opened, send `ERROR`.
+6. Both workers have a local watchdog and expire queued jobs at the helper's
+   `timeout_ms`, so a stale page never blocks later logins. The extension also closes
+   login tabs left over from a previous control-page reload.

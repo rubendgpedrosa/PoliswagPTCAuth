@@ -98,6 +98,119 @@ func TestLoginSuccess(t *testing.T) {
 	}
 }
 
+func TestJobTimeoutAndResultMetadata(t *testing.T) {
+	ts, stats := newTestServer(2*time.Second, "")
+	defer ts.Close()
+	conn := openExtension(t, ts.URL)
+	defer conn.Close()
+	jobCh := make(chan map[string]any, 1)
+	go func() {
+		var msg map[string]any
+		if conn.ReadJSON(&msg) == nil && msg["type"] == "job" {
+			jobCh <- msg
+			_ = conn.WriteJSON(map[string]any{
+				"type": "result", "id": msg["id"], "status": "ERROR",
+				"reason": "blocked by Imperva", "category": "blocked",
+				"route_failed": true, "engine": "android-webview 130.0",
+			})
+		}
+	}()
+	res, body := postLogin(t, ts.URL, JobPayload{Username: "a", Password: "b", URL: testJobURL}, nil)
+	if res.StatusCode != 500 || body["status"] != "ERROR" {
+		t.Fatalf("unexpected response: %d %+v", res.StatusCode, body)
+	}
+	select {
+	case job := <-jobCh:
+		if timeout, ok := job["timeout_ms"].(float64); !ok || timeout != 2000 {
+			t.Fatalf("job timeout_ms = %v, want 2000", job["timeout_ms"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no job dispatched")
+	}
+	waitFor(t, func() bool { return stats.Snapshot().Failed == 1 })
+	snap := stats.Snapshot()
+	if snap.Outcomes["blocked"] != 1 {
+		t.Fatalf("outcomes = %+v, want blocked=1", snap.Outcomes)
+	}
+	if snap.Engines["android-webview 130.0"] != 1 {
+		t.Fatalf("engines = %+v", snap.Engines)
+	}
+}
+
+func TestDispatchPrefersRealBrowserWorkerAndOverflows(t *testing.T) {
+	ts, _ := newTestServer(5*time.Second, "")
+	defer ts.Close()
+	ext, _, err := websocket.DefaultDialer.Dial(wsURL(ts.URL)+"?worker=ext&client=extension", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ext.Close()
+	android, _, err := websocket.DefaultDialer.Dial(wsURL(ts.URL)+"?worker=android&client=android", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer android.Close()
+	_ = ext.WriteJSON(map[string]any{"type": "capabilities", "client": "extension", "trusted_input": true})
+	_ = android.WriteJSON(map[string]any{"type": "capabilities", "client": "android", "trusted_input": true})
+	time.Sleep(30 * time.Millisecond)
+
+	first := make(chan map[string]any, 1)
+	go func() {
+		var msg map[string]any
+		if ext.ReadJSON(&msg) == nil && msg["type"] == "job" {
+			first <- msg
+		}
+	}()
+	done1 := make(chan map[string]any, 1)
+	go func() {
+		_, body := postLogin(t, ts.URL, JobPayload{Username: "ext", Password: "pw", URL: testJobURL}, nil)
+		done1 <- body
+	}()
+	var job1 map[string]any
+	select {
+	case job1 = <-first:
+	case <-time.After(time.Second):
+		t.Fatal("extension worker did not receive the first job")
+	}
+
+	second := make(chan map[string]any, 1)
+	go func() {
+		var msg map[string]any
+		if android.ReadJSON(&msg) == nil && msg["type"] == "job" {
+			second <- msg
+		}
+	}()
+	done2 := make(chan map[string]any, 1)
+	go func() {
+		_, body := postLogin(t, ts.URL, JobPayload{Username: "android", Password: "pw", URL: testJobURL}, nil)
+		done2 <- body
+	}()
+	var job2 map[string]any
+	select {
+	case job2 = <-second:
+	case <-time.After(time.Second):
+		t.Fatal("android worker did not overflow the second job")
+	}
+	_ = ext.WriteJSON(map[string]any{"type": "result", "id": job1["id"], "status": "SUCCESS", "login_code": "a"})
+	_ = android.WriteJSON(map[string]any{"type": "result", "id": job2["id"], "status": "SUCCESS", "login_code": "b"})
+	select {
+	case body := <-done1:
+		if body["status"] != "SUCCESS" {
+			t.Fatalf("first job failed: %+v", body)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("first job did not finish")
+	}
+	select {
+	case body := <-done2:
+		if body["status"] != "SUCCESS" {
+			t.Fatalf("second job failed: %+v", body)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second job did not finish")
+	}
+}
+
 func TestLoginBannedMalformedTimeoutCancelAndAuth(t *testing.T) {
 	t.Run("banned", func(t *testing.T) {
 		ts, _ := newTestServer(2*time.Second, "")
@@ -186,6 +299,41 @@ func TestHealthAndReplacement(t *testing.T) {
 	_, _, err = first.ReadMessage()
 	if !websocket.IsCloseError(err, closeReplaced) {
 		t.Fatalf("expected first connection to close with %d, got %v", closeReplaced, err)
+	}
+}
+
+func TestEchoReportsCallerHeadersWithoutSecrets(t *testing.T) {
+	ts, _ := newTestServer(2*time.Second, "")
+	defer ts.Close()
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/echo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", "EchoTest/1.0")
+	req.Header.Set("Accept-Language", "en-GB,en;q=0.9")
+	req.Header.Set("Sec-CH-UA", `"Chromium";v="130", "Google Chrome";v="130"`)
+	req.Header.Set("Cookie", "secret=1")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if res.Header.Get("Access-Control-Allow-Origin") != "*" {
+		t.Fatalf("missing CORS header: %v", res.Header)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if body["ip"] == "" {
+		t.Fatalf("missing ip: %+v", body)
+	}
+	headers, _ := body["headers"].(map[string]any)
+	if headers["user-agent"] != "EchoTest/1.0" || headers["accept-language"] != "en-GB,en;q=0.9" {
+		t.Fatalf("unexpected headers: %+v", headers)
+	}
+	if _, leaked := headers["cookie"]; leaked {
+		t.Fatalf("echo must not return cookies")
 	}
 }
 

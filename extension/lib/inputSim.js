@@ -48,13 +48,22 @@
 
   // Tests inject sleep/random/chances and can force the platform (coarse/native).
   function depsOrDefault(deps) {
+    const random = (deps && deps.random) || Math.random;
+    const speed = 0.85 + random() * 0.35;
+    const explicitTypo = deps && typeof deps.typoChance === 'number';
+    const explicitPause = deps && typeof deps.pauseChance === 'number';
+    const explicitCharMin = deps && typeof deps.charMin === 'number';
+    const explicitCharMax = deps && typeof deps.charMax === 'number';
     const d = {
       sleep: (deps && deps.sleep) || ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
-      random: (deps && deps.random) || Math.random,
-      typoChance: deps && typeof deps.typoChance === 'number' ? deps.typoChance : 0.07,
-      pauseChance: deps && typeof deps.pauseChance === 'number' ? deps.pauseChance : 0.12,
+      random,
+      // A per-session typing style instead of one fixed distribution every login.
+      typoChance: explicitTypo ? deps.typoChance : 0.01 + random() * 0.025,
+      pauseChance: explicitPause ? deps.pauseChance : 0.06 + random() * 0.08,
       coarse: deps && typeof deps.coarse === 'boolean' ? deps.coarse : detectCoarse(),
       native: deps && deps.native !== undefined ? deps.native : (root.poliswagNativeInput || null),
+      charMin: explicitCharMin ? deps.charMin : Math.round(35 * speed),
+      charMax: explicitCharMax ? deps.charMax : Math.round(135 * speed),
     };
     return d;
   }
@@ -74,6 +83,24 @@
 
   function fire(el, event) {
     el.dispatchEvent(event);
+  }
+
+  // In the Android worker the lib runs inside a private scope object, not window.
+  // Use that scope when it is a real Window, otherwise the page's real window.
+  function eventView() {
+    try {
+      if (root && root.document) return root;
+      if (typeof window !== 'undefined' && window.document) return window;
+    } catch {}
+    return undefined;
+  }
+
+  function viewportHeight() {
+    try {
+      if (root && typeof root.innerHeight === 'number' && root.innerHeight > 0) return root.innerHeight;
+      if (typeof window !== 'undefined' && window.innerHeight > 0) return window.innerHeight;
+    } catch {}
+    return 0;
   }
 
   function setProp(e, name, value) {
@@ -129,7 +156,7 @@
   function mouseEvent(el, type, p) {
     let e;
     try {
-      e = new MouseEvent(type, { bubbles: true, cancelable: true, view: root, clientX: p.x, clientY: p.y });
+      e = new MouseEvent(type, { bubbles: true, cancelable: true, view: eventView(), clientX: p.x, clientY: p.y });
     } catch {
       e = new Event(type, { bubbles: true, cancelable: true });
       setProp(e, 'clientX', p.x); setProp(e, 'clientY', p.y);
@@ -142,7 +169,7 @@
     try {
       e = new PointerEvent(type, {
         pointerId: 1, isPrimary: true, pointerType,
-        bubbles: true, cancelable: true, view: root, clientX: p.x, clientY: p.y,
+        bubbles: true, cancelable: true, view: eventView(), clientX: p.x, clientY: p.y,
       });
     } catch {
       mouseEvent(el, type, p);
@@ -179,24 +206,77 @@
     return !!(el && (el.disabled || el.getAttribute('aria-disabled') === 'true'));
   }
 
+  // Reject hidden/off-screen/honeypot elements so decoys are never filled or tapped.
+  function isElementVisible(el) {
+    if (!el) return false;
+    try {
+      if (el.isConnected === false) return false;
+      if (el.hidden) return false;
+      if (typeof el.closest === 'function' && el.closest('[inert]')) return false;
+      if (typeof el.getAttribute === 'function') {
+        if (el.getAttribute('type') === 'hidden') return false;
+        if (el.getAttribute('aria-hidden') === 'true') return false;
+        const style = el.getAttribute('style') || '';
+        if (/display\s*:\s*none|visibility\s*:\s*hidden/i.test(style)) return false;
+      }
+      if (typeof getComputedStyle === 'function' && el.nodeType === 1) {
+        const cs = getComputedStyle(el);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' ||
+                   cs.visibility === 'collapse' || Number(cs.opacity) === 0)) return false;
+      }
+      if (typeof el.getBoundingClientRect === 'function') {
+        const rect = el.getBoundingClientRect();
+        if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+      }
+      if (typeof el.checkVisibility === 'function') {
+        const visible = el.checkVisibility({
+          opacityProperty: true,
+          visibilityProperty: true,
+          contentVisibilityAuto: true,
+        });
+        if (visible === false) return false;
+      }
+    } catch {}
+    return true;
+  }
+
+  function firstVisible(scope, selector) {
+    if (!scope) return null;
+    let nodes = [];
+    try {
+      if (typeof scope.querySelectorAll === 'function') {
+        nodes = Array.from(scope.querySelectorAll(selector));
+      } else if (typeof scope.querySelector === 'function') {
+        const one = scope.querySelector(selector);
+        if (one) nodes = [one];
+      }
+    } catch {
+      return null;
+    }
+    for (const el of nodes) {
+      if (isElementVisible(el)) return el;
+    }
+    return null;
+  }
+
   function findSubmit(scope) {
     let s = scope;
     if (!s || typeof s.querySelector !== 'function') {
       s = typeof document !== 'undefined' ? document : null;
     }
     if (!s || typeof s.querySelector !== 'function') return null;
-    return s.querySelector('button[type="submit"], input[type="submit"], .sign-in-button, button:not([type])');
+    return firstVisible(s, 'button[type="submit"], input[type="submit"], .sign-in-button, button:not([type])');
   }
 
   // PTC's login form: username (or email) input by name/type/id/class, password likewise.
   function findEmail(doc) {
-    return doc.querySelector(
+    return firstVisible(doc,
       'input[name="username"], input#username, input[name="email"], input[type="email"], input#email, input.username-input, input[autocomplete="username"], input[autocomplete="email"]'
     );
   }
 
   function findPassword(doc) {
-    return doc.querySelector(
+    return firstVisible(doc,
       'input[name="password"], input[type="password"], input.password-input, input[autocomplete="current-password"]'
     );
   }
@@ -214,13 +294,41 @@
 
   // The tap point: element centre plus a small jitter, so no two taps land on the
   // exact same pixel.
+  // Returns true when a visible element at that point would receive the tap. When
+  // the DOM cannot answer (tests), assume reachable.
+  function pointHits(doc, el, p) {
+    if (!doc || typeof doc.elementFromPoint !== 'function') return true;
+    let hit;
+    try {
+      hit = doc.elementFromPoint(p.x, p.y);
+    } catch {
+      return true;
+    }
+    if (!hit) return false;
+    if (hit === el) return true;
+    if (el.contains && el.contains(hit)) return true;
+    if (hit.contains && hit.contains(el)) return true;
+    return false;
+  }
+
   // A tap only lands on what is on screen: bring an element below the fold into
   // view first, as a person scrolls before tapping.
   async function scrollIntoReach(el, d) {
     let rect = null;
     try { rect = el.getBoundingClientRect(); } catch { return; }
-    const h = (root.innerHeight || 0);
+    const h = viewportHeight();
     if (!rect || !h || (rect.top >= 0 && rect.bottom <= h)) return;
+    const amount = Math.round(rect.top - (h - rect.height) / 2);
+    if (d.native && typeof d.native.scroll === 'function') {
+      try {
+        const res = await d.native.scroll(0, amount);
+        if (!res || res.ok !== false) {
+          await humanDelay(250, 600, d);
+          try { rect = el.getBoundingClientRect(); } catch { rect = null; }
+          if (rect && rect.top >= 0 && rect.bottom <= h) return;
+        }
+      } catch {}
+    }
     try { el.scrollIntoView({ block: 'center' }); } catch { return; }
     await humanDelay(250, 600, d);
   }
@@ -272,6 +380,11 @@
   async function typeInto(el, text, deps) {
     if (!el) return false;
     const d = depsOrDefault(deps);
+    const isPassword = !!(el && (
+      el.type === 'password' ||
+      (typeof el.getAttribute === 'function' && el.getAttribute('type') === 'password')
+    ));
+    const typoChance = isPassword ? d.typoChance * 0.25 : d.typoChance;
     // The native path types only when the view has an input connection; on some
     // WebViews the keys never arrive. Check each char, and fall back to page events.
     let viaNative = !!d.native;
@@ -302,7 +415,7 @@
       if ((el.value || '') !== expected) backspace(el, d);
     };
     for (const ch of String(text)) {
-      if (d.random() < d.typoChance) {
+      if (d.random() < typoChance) {
         await put(neighborOf(ch, d));
         await humanDelay(120, 400, d);
         await del();
@@ -311,7 +424,7 @@
       await put(ch);
       expected += ch;
       if (d.random() < d.pauseChance) await humanDelay(350, 1100, d);
-      else await humanDelay(40, 140, d);
+      else await humanDelay(d.charMin || 40, d.charMax || 140, d);
     }
     // Last guard: a wrong value is a failed login, so set it right if it drifted.
     if ((el.value || '') !== expected) {
@@ -351,7 +464,16 @@
     if (!el || isDisabled(el)) return false;
     const d = depsOrDefault(deps);
     await scrollIntoReach(el, d);
-    const p = elementPoint(el, d);
+    const doc = el.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    let p = elementPoint(el, d);
+    if (!pointHits(doc, el, p)) {
+      let found = false;
+      for (let i = 0; i < 4; i++) {
+        const alt = elementPoint(el, d);
+        if (pointHits(doc, el, alt)) { p = alt; found = true; break; }
+      }
+      if (!found) return false;
+    }
     if (d.native) {
       const res = await d.native.tap(p.x, p.y);
       await humanDelay(30, 90, d);
@@ -399,6 +521,18 @@
   // Two-step form (email first, password field appears after submit): fill email,
   // submit, wait for the password field, fill it, submit again. Every interaction
   // is a tap or typed input.
+  async function focusField(el, d) {
+    if (!(await tap(el, d))) return false;
+    await humanDelay(150, 500, d);
+    const doc = el.ownerDocument;
+    // A native tap can miss focus on some WebViews; focus the field so the keys
+    // land in it instead of the previous element.
+    if (doc && doc.activeElement !== undefined && doc.activeElement !== el && typeof el.focus === 'function') {
+      try { el.focus(); } catch {}
+    }
+    return true;
+  }
+
   async function fillLoginForm(doc, username, password, deps) {
     const d = depsOrDefault(deps);
     const email = findEmail(doc);
@@ -407,8 +541,7 @@
     let passwordEl = findPassword(doc);
     if (!passwordEl) {
       // Email step only: fill and submit, then wait for the password step.
-      await tap(email, d);
-      await humanDelay(150, 500, d);
+      if (!(await focusField(email, d))) return false;
       await typeInto(email, username, d);
       await humanDelay(500, 1500, d);
       if (!(await submitForm(formOf(email), d))) return false;
@@ -416,20 +549,18 @@
       if (!passwordEl) return false;
       await humanDelay(300, 900, d);
     } else {
-      await tap(email, d);
-      await humanDelay(150, 500, d);
+      if (!(await focusField(email, d))) return false;
       await typeInto(email, username, d);
       await humanDelay(300, 900, d);
     }
-    await tap(passwordEl, d);
-    await humanDelay(150, 500, d);
+    if (!(await focusField(passwordEl, d))) return false;
     await typeInto(passwordEl, password, d);
     await humanDelay(500, 1500, d);
     return submitForm(formOf(passwordEl) || formOf(email), d);
   }
 
   async function clickConsent(doc, deps) {
-    const allow = doc.querySelector('#accept, [name="allow_submit"], button[type="submit"], input[type="submit"]');
+    const allow = firstVisible(doc, '#accept, [name="allow_submit"], button[type="submit"], input[type="submit"]');
     if (!allow) return false;
     return tap(allow, deps);
   }
@@ -437,6 +568,7 @@
   const api = {
     humanDelay, setNativeValue, typeInto, tap,
     isDisabled, findSubmit, findEmail, findPassword, submitForm, fillLoginForm, clickConsent,
+    pointHits, isElementVisible, firstVisible,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.inputSim = api;

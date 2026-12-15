@@ -24,6 +24,14 @@ object ImpervaCookies {
         cookieHeader.orEmpty().split(';').map { it.trim() }
             .filter { pair -> PREFIXES.any { pair.startsWith(it) } && pair.contains('=') }
 
+    /**
+     * CookieManager only gives us name=value pairs. Re-create the attributes Imperva
+     * sets (HTTP-only, secure, same-site) instead of a bare Path/Secure cookie that
+     * page JavaScript could see or overwrite.
+     */
+    fun setCookieHeader(pair: String): String =
+        "$pair; Path=/; Secure; HttpOnly; SameSite=Lax"
+
     /** The cookies to put back for this route, or empty; counts as one use. */
     @Synchronized
     fun take(route: String, now: Long = SystemClock.elapsedRealtime()): List<String> {

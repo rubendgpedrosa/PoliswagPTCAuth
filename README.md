@@ -132,6 +132,23 @@ storage or cache from earlier logins. Allow the extension in incognito first
 clears the PTC site's data in the normal profile before each login instead. The
 extension runs one login at a time. For parallel logins, use the Android app.
 
+In **Settings → Input** the extension has three options:
+
+- **Trusted input** (Chrome, Edge, Brave; on by default): sends clicks and keystrokes through
+  `chrome.debugger` so the page sees trusted, human-timed input. The browser shows a
+  debugging infobar while a login runs. Without it, page-event input is synthetic.
+- **Manual login**: opens the login window for a person to type the credentials.
+  Recommended for Firefox/Zen, which cannot send trusted input, or when comparing a
+  human login with an automated one.
+- **Reuse bot-check cookies** (on by default): after a successful login, keeps only Imperva's
+  bot-check cookies for that route and restores them on the next login through the
+  same route. PTC session cookies are never kept.
+
+The extension logs a **browser check** line at start, compares the HTTP User-Agent
+and Client Hints headers against the page's JavaScript fingerprint, and logs whether
+trusted input fell back to page events. Failed jobs write a sanitized page summary
+(title, visible-text slice, field flags; never field values).
+
 **Firefox and Zen.** The extension also works in Firefox and Zen, with two limits:
 
 - The browser removes the extension each time it restarts.
@@ -294,8 +311,18 @@ login site goes through the proxy. The rest of the browser keeps its own connect
 
 | Browser | Logins with proxies |
 |---|---|
-| Firefox, Zen | Each login tab gets its own proxy. Logins run at the same time. |
+| Firefox, Zen | Each login tab gets its own proxy. Logins run one at a time, like Chrome, so every login starts with a clean profile. |
 | Chrome, Edge, Brave | One proxy setting for the full browser. Thus the extension does one login at a time, each on the next proxy. |
+
+A proxy whose page fails to load rests for 10 minutes before it is tried again;
+when every route is resting, a login fails at once with a clear error instead of
+waiting for the helper's timeout. A job also has a local watchdog, so a lost helper
+connection cannot leave a login tab open or block the next login.
+
+While a proxied login runs, the extension temporarily sets the browser's WebRTC IP
+handling policy to `disable_non_proxied_udp` and restores the previous value when
+the job ends, so WebRTC cannot reveal the real IP. Two challenges on the same route
+within 10 minutes rest that route for 2 minutes.
 
 - A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
   or a SOCKS5 proxy that accepts your IP address.
@@ -306,6 +333,10 @@ login site goes through the proxy. The rest of the browser keeps its own connect
 - If the extension cannot set the proxy, that login fails. The extension never
   connects without the proxy. Example: a different extension controls the proxy
   setting.
+- A proxy line can carry optional geo hints for the login tab, for example
+  `host:port TZ=Europe/London LANG=en-GB`. On Chrome/Edge/Brave the extension uses
+  CDP emulation to set the page timezone/locale and `Accept-Language` accordingly.
+  The Android app accepts the hints in its proxy list but does not emulate them.
 
 ---
 
@@ -421,6 +452,18 @@ values.
   cannot send login jobs. Job URLs must start with `https://access.pokemon.com/`.
 - Without `AUTH_SECRET`, all devices that can reach port `5090` can get PTC logins
   from the helper. Keep the port on a private network.
+
+### Leak self-check
+
+The helper exposes a read-only diagnostic endpoint at `/api/v1/echo`. It returns the
+caller's address and the browser headers it sent (never cookies or tokens). Open
+[`tools/leak_check.html`](tools/leak_check.html) in the worker browser, keep the
+default echo URL (change it to your helper's address/port), and click **Run check**.
+It reports User-Agent/Client Hints mismatches, visibility/focus/webdriver signs,
+WebRTC candidates, and whether an ICE candidate exposes an IP different from the
+echo endpoint. If the helper is on your local network, `/api/v1/echo` sees a
+private/loopback address; use a helper URL reachable through your public egress
+(for example a reverse proxy) when you want to compare public IPs.
 
 ## Contribute
 

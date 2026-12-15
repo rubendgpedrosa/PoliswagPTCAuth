@@ -8,7 +8,10 @@ data class ProxyEntry(
     val username: String = "",
     val password: String = "",
     /** The proxy changes its IP by itself: it never rests after a failure. */
-    val rotating: Boolean = false
+    val rotating: Boolean = false,
+    /** Optional geo hints (parsed for parity with the extension; WebView does not emulate them). */
+    val timezone: String = "",
+    val locale: String = ""
 ) {
     val rule: String get() = "$scheme://${if (host.contains(':')) "[$host]" else host}:$port"
 
@@ -63,7 +66,28 @@ object Proxies {
     }
 
     fun parseLine(line: String): ProxyEntry {
-        var rest = line.trim()
+        val tokens = line.trim().split(Regex("\\s+")).toMutableList()
+        val annotations = mutableListOf<String>()
+        while (tokens.size > 1 && tokens.last().matches(Regex("(?i)^(tz|lang)=.*"))) {
+            annotations.add(0, tokens.removeAt(tokens.size - 1))
+        }
+        require(tokens.size == 1 || (tokens.size == 2 && tokens[0].equals("ROTATING", ignoreCase = true))) {
+            "unexpected text after proxy"
+        }
+        var rest = tokens.joinToString(" ")
+        var timezone = ""
+        var locale = ""
+        for (token in annotations) {
+            val key = token.substringBefore('=').lowercase()
+            val value = token.substringAfter('=')
+            if (key == "tz") {
+                require(Regex("^[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+)*$").matches(value)) { "bad timezone" }
+                timezone = value
+            } else {
+                require(Regex("^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*$").matches(value)) { "bad locale" }
+                locale = value
+            }
+        }
         val rotating = ROTATING.containsMatchIn(rest)
         if (rotating) rest = rest.replace(ROTATING, "")
         var scheme = "http"
@@ -117,7 +141,7 @@ object Proxies {
         require(!(scheme == "socks5" && username.isNotEmpty())) {
             "socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5"
         }
-        return ProxyEntry(scheme, host, port, username, password, rotating)
+        return ProxyEntry(scheme, host, port, username, password, rotating, timezone, locale)
     }
 
     const val DIRECT = "direct"

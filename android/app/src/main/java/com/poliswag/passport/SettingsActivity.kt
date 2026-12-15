@@ -46,6 +46,7 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var memoryNote: TextView
     private lateinit var runningNote: TextView
     private lateinit var reuseSwitch: Switch
+    private lateinit var manualSwitch: Switch
 
     private lateinit var batteryRow: LinearLayout
     private lateinit var batteryValue: TextView
@@ -248,6 +249,24 @@ class SettingsActivity : AppCompatActivity() {
         }
         reuseRow.addView(reuseSwitch)
         loginPanel.addView(reuseRow)
+        loginPanel.addView(Ui.rowDivider(this))
+
+        val manualRow = Ui.row(this)
+        manualRow.addView(Ui.rowLabel(this, "Manual login").apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = false
+            maxLines = 2
+        })
+        manualSwitch = Switch(this).apply {
+            isChecked = prefs.manualLogin
+            setThumbResource(R.drawable.switch_thumb)
+            setTrackResource(R.drawable.switch_track)
+            switchMinWidth = dp(44)
+            showText = false
+            setOnCheckedChangeListener { _, checked -> prefs.manualLogin = checked }
+        }
+        manualRow.addView(manualSwitch)
+        loginPanel.addView(manualRow)
 
         memoryNote = TextView(this).apply {
             textSize = Ui.TEXT_LABEL
@@ -335,6 +354,7 @@ class SettingsActivity : AppCompatActivity() {
         cooldownValue.text = if (prefs.proxyCooldownMinutes <= 0) "Off" else "${prefs.proxyCooldownMinutes} min"
         workerIdValue.text = prefs.workerId
         reuseSwitch.isChecked = prefs.reuseImpervaCookies
+        manualSwitch.isChecked = prefs.manualLogin
         updateMemoryNote()
         refreshDeviceRows()
         applyEnabled()
@@ -351,6 +371,8 @@ class SettingsActivity : AppCompatActivity() {
         }
         reuseSwitch.isEnabled = editable
         reuseSwitch.alpha = if (editable) 1f else 0.55f
+        manualSwitch.isEnabled = editable
+        manualSwitch.alpha = if (editable) 1f else 0.55f
     }
 
     private fun refreshDeviceRows() {

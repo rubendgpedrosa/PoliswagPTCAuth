@@ -19,7 +19,9 @@ let wsUrlIdx = 0;
 // Connection settings. helper is the normalizeHelperUrl() result for the saved Helper URL
 // (local: true when it is empty). The token is only ever put into the WebSocket URL; it is
 // never logged or shown (the logged/displayed URL is the one without query parameters).
-const settings = { helperUrl: '', workerToken: '', trustedInput: false, manualLogin: false };
+const settings = {
+  helperUrl: '', workerToken: '', trustedInput: true, manualLogin: false, reuseImpervaCookies: true,
+};
 let helper = { ok: true, local: true };
 
 function wsUrls() {
@@ -80,6 +82,7 @@ const helperUrlInputEl = document.getElementById('helperUrlInput');
 const workerTokenInputEl = document.getElementById('workerTokenInput');
 const trustedInputEl = document.getElementById('trustedInput');
 const manualLoginEl = document.getElementById('manualLogin');
+const reuseImpervaCookiesEl = document.getElementById('reuseImpervaCookies');
 const helperSettingsMsgEl = document.getElementById('helperSettingsMsg');
 const helperSettingsWarningEl = document.getElementById('helperSettingsWarning');
 const workerIdEl = document.getElementById('workerId');
@@ -172,6 +175,8 @@ const tabWindows = new Map();
 // Windows still closing: a new login must not open while one is, because parallel
 // private windows share one private profile (and its cookies).
 let closingWindows = 0;
+// Jobs whose result is sent but whose tab/cookies are still being finished.
+let finishingJobs = 0;
 // True when the extension may open private windows. Decided once at start.
 let incognitoMode = false;
 let warnedOtherIncognito = false;
@@ -182,6 +187,19 @@ const startingJobs = new Set();
 const cancelledBeforeStart = new Set();
 
 const SITE_ORIGIN = 'https://access.pokemon.com';
+const SITE_ORIGINS = [
+  'https://access.pokemon.com',
+  'https://www.pokemon.com',
+  'https://pokemon.com',
+  'https://www.pokemongolive.com',
+];
+const IMPERVA_URL = 'https://access.pokemon.com/';
+const OPEN_TABS_KEY = 'poliswagOpenLoginTabs';
+const ROUTE_COOLDOWN_MS = 10 * 60_000;
+const DEFAULT_JOB_TIMEOUT_MS = 70_000;
+const CHALLENGE_STRIKE_COUNT = 2;
+const CHALLENGE_STRIKE_WINDOW_MS = 10 * 60_000;
+const CHALLENGE_COOLDOWN_MS = 2 * 60_000;
 
 // Each login runs in its own private (incognito) window: a fresh browser profile with
 // no cookies, storage or cache from any earlier login. Needs "Allow in Incognito" on
@@ -214,9 +232,9 @@ async function clearSiteData() {
   };
   if (IS_FIREFOX_FAMILY) {
     // Firefox's browsingData takes hostnames, not origins, and has no webSQL type.
-    await chrome.browsingData.remove({ hostnames: ['access.pokemon.com'] }, types);
+    await chrome.browsingData.remove({ hostnames: ['access.pokemon.com', 'pokemon.com', 'pokemongolive.com'] }, types);
   } else {
-    await chrome.browsingData.remove({ origins: [SITE_ORIGIN] }, { ...types, webSQL: true });
+    await chrome.browsingData.remove({ origins: SITE_ORIGINS }, { ...types, webSQL: true });
   }
 }
 
@@ -227,6 +245,7 @@ async function openLoginTab(active) {
     const win = await chrome.windows.create({ url: 'about:blank', incognito: true, focused: active });
     const tab = win.tabs && win.tabs[0];
     if (tab) {
+      if (tab.incognito === undefined) tab.incognito = true;
       tabWindows.set(tab.id, win.id);
       if (!warnedOtherIncognito) {
         warnedOtherIncognito = true;
@@ -242,6 +261,7 @@ async function openLoginTab(active) {
     return null;
   }
   const tab = await chrome.tabs.create({ url: 'about:blank', active });
+  if (tab.incognito === undefined) tab.incognito = false;
   // Without incognito access the tab shares the normal profile: clear the PTC site's
   // data so this login still starts with a fresh profile for the site.
   try {
@@ -253,13 +273,105 @@ async function openLoginTab(active) {
   return tab;
 }
 
+// -- Per-route bot-check cookies ------------------------------------------------
+const impervaJar = globalThis.impervaCookies ? impervaCookies.createJar() : null;
+let cookieWarningLogged = false;
+
+function warnCookiesOnce(message) {
+  if (cookieWarningLogged) return;
+  cookieWarningLogged = true;
+  log(message);
+}
+
+async function cookieStoreForTab(tabId, incognito) {
+  try {
+    if (!chrome.cookies || !chrome.cookies.getAllCookieStores) return undefined;
+    const stores = await chrome.cookies.getAllCookieStores();
+    const withTab = stores.find((store) => Array.isArray(store.tabIds) && store.tabIds.includes(tabId));
+    if (withTab) return withTab.id;
+    if (incognito) {
+      const nonDefault = stores.find((store) => store.id !== '0');
+      if (nonDefault) return nonDefault.id;
+    }
+  } catch {}
+  return undefined;
+}
+
+function cookieDetailsFor(cookie, storeId) {
+  const details = {
+    url: IMPERVA_URL,
+    name: cookie.name,
+    value: cookie.value,
+    path: cookie.path || '/',
+    secure: cookie.secure !== false,
+    httpOnly: cookie.httpOnly === true,
+  };
+  if (cookie.hostOnly === false && cookie.domain) details.domain = cookie.domain;
+  if (typeof cookie.expirationDate === 'number') details.expirationDate = cookie.expirationDate;
+  if (['no_restriction', 'lax', 'strict', 'unspecified'].includes(cookie.sameSite)) details.sameSite = cookie.sameSite;
+  if (storeId !== undefined) details.storeId = storeId;
+  return details;
+}
+
+async function restoreRouteCookies(tab, route) {
+  if (!settings.reuseImpervaCookies || !impervaJar || !chrome.cookies) return;
+  const kept = impervaJar.take(proxies.routeOf(route));
+  if (kept.length === 0) return;
+  const storeId = await cookieStoreForTab(tab.id, tab.incognito === true);
+  if (tab.incognito === true && storeId === undefined) {
+    warnCookiesOnce('could not find the private cookie store; bot-check cookies were not reused');
+    return;
+  }
+  let restored = 0;
+  for (const cookie of kept) {
+    try {
+      await chrome.cookies.set(cookieDetailsFor(cookie, storeId));
+      restored += 1;
+    } catch {}
+  }
+  if (restored > 0) log(`restored ${restored} bot-check cookies for ${proxies.label(route)}`);
+}
+
+async function saveRouteCookies(tabId, incognito, route, success) {
+  if (!settings.reuseImpervaCookies || !impervaJar) return;
+  if (!chrome.cookies) {
+    warnCookiesOnce('cookie reuse needs the extension "cookies" permission; reload the extension to grant it');
+    return;
+  }
+  const key = proxies.routeOf(route);
+  if (!success) {
+    impervaJar.record(key, false, []);
+    return;
+  }
+  try {
+    const storeId = await cookieStoreForTab(tabId, incognito);
+    if (incognito && storeId === undefined) {
+      warnCookiesOnce('could not find the private cookie store; bot-check cookies were not saved');
+      impervaJar.record(key, false, []);
+      return;
+    }
+    const options = { url: IMPERVA_URL };
+    if (storeId !== undefined) options.storeId = storeId;
+    const cookies = await chrome.cookies.getAll(options);
+    const kept = impervaCookies.pickCookies(cookies);
+    impervaJar.record(key, true, kept);
+    if (kept.length > 0) log(`kept ${kept.length} bot-check cookies for ${proxies.label(route)}`);
+  } catch (err) {
+    warnCookiesOnce(`could not read bot-check cookies: ${err && err.message ? err.message : err}`);
+    impervaJar.record(key, false, []);
+  }
+}
+
 // -- Trusted input ------------------------------------------------------------
 // The debugger attaches to the login tab for the length of a job. Chrome shows an
 // infobar while it is attached, so it is released as soon as the tab closes.
 const debuggerTabs = new Set();
+const inputFallbackWarned = new Set();
 // tabId -> hash of the CSRF token in the form we filled, to compare with the cookie.
 const formTokens = new Map();
 const inputQueues = new Map();
+const pointerPositions = new Map(); // tabId -> last mouse position, for continuous paths
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function ensureDebugger(tabId) {
   if (debuggerTabs.has(tabId)) return true;
@@ -269,7 +381,10 @@ async function ensureDebugger(tabId) {
     log('trusted input: attached the debugger to the login tab');
     return true;
   } catch (err) {
-    log(`trusted input: could not attach the debugger (${err && err.message ? err.message : err})`);
+    if (!inputFallbackWarned.has(tabId)) {
+      inputFallbackWarned.add(tabId);
+      log(`trusted input: could not attach the debugger (${err && err.message ? err.message : err}); page-event fallback is detectable`);
+    }
     return false;
   }
 }
@@ -277,10 +392,59 @@ async function ensureDebugger(tabId) {
 function releaseDebugger(tabId) {
   inputQueues.delete(tabId);
   formTokens.delete(tabId);
+  inputFallbackWarned.delete(tabId);
+  pointerPositions.delete(tabId);
   if (!debuggerTabs.delete(tabId)) return;
   try {
     chrome.debugger.detach({ tabId }).catch(() => {});
   } catch {}
+}
+
+// Apply optional per-proxy geo hints to the login tab before it navigates:
+// JS timezone/locale and the Accept-Language request header. Chrome/Edge only.
+async function applyRouteEmulation(tabId, route, jobId) {
+  if (!route || (!route.timezone && !route.locale)) return;
+  if (!CAN_TRUST_INPUT || typeof chrome.debugger === 'undefined') {
+    log(`job ${shortId(jobId)} — route has timezone/locale hints; this browser cannot emulate them`);
+    return;
+  }
+  if (!(await ensureDebugger(tabId))) {
+    log(`job ${shortId(jobId)} — could not attach debugger for timezone/locale hints`);
+    return;
+  }
+  const applied = [];
+  if (route.timezone) {
+    try {
+      await chrome.debugger.sendCommand({ tabId }, 'Emulation.setTimezoneOverride', {
+        timezoneId: route.timezone,
+      });
+      applied.push(`timezone=${route.timezone}`);
+    } catch (err) {
+      log(`job ${shortId(jobId)} — could not set timezone ${route.timezone}: ${err && err.message ? err.message : err}`);
+    }
+  }
+  if (route.locale) {
+    try {
+      await chrome.debugger.sendCommand({ tabId }, 'Emulation.setLocaleOverride', {
+        locale: route.locale,
+      });
+      applied.push(`locale=${route.locale}`);
+    } catch (err) {
+      log(`job ${shortId(jobId)} — could not set locale ${route.locale}: ${err && err.message ? err.message : err}`);
+    }
+    try {
+      await chrome.debugger.sendCommand({ tabId }, 'Network.setExtraHTTPHeaders', {
+        headers: {
+          'Accept-Language': `${route.locale},${route.locale.split('-')[0]};q=0.9`,
+        },
+      });
+    } catch (err) {
+      log(`job ${shortId(jobId)} — could not set Accept-Language header: ${err && err.message ? err.message : err}`);
+    }
+  }
+  if (applied.length > 0) {
+    log(`job ${shortId(jobId)} — emulating ${applied.join(', ')} for ${proxies.label(route)}`);
+  }
 }
 
 // One input sequence at a time per tab: the content script awaits each reply, and
@@ -289,6 +453,7 @@ function sendInput(tabId, commands) {
   const run = async () => {
     for (const command of commands) {
       await chrome.debugger.sendCommand({ tabId }, command.method, command.params);
+      if (command.delayMs > 0) await sleep(command.delayMs);
     }
     return { ok: true };
   };
@@ -308,9 +473,18 @@ async function handleNativeInput(tabId, msg) {
   }
   if (!(await ensureDebugger(tabId))) return { ok: false };
   let commands;
-  if (msg.op === 'tap') commands = cdpInput.tap(msg.x, msg.y);
+  const previous = pointerPositions.get(tabId);
+  if (msg.op === 'tap') {
+    commands = cdpInput.tap(msg.x, msg.y, undefined, previous);
+    pointerPositions.set(tabId, { x: msg.x, y: msg.y });
+  }
   else if (msg.op === 'type') commands = cdpInput.type(msg.text);
   else if (msg.op === 'backspace') commands = cdpInput.backspace();
+  else if (msg.op === 'scroll') commands = cdpInput.scroll(msg.dx, msg.dy, msg.x, msg.y);
+  else if (msg.op === 'move') {
+    commands = cdpInput.move(msg.x, msg.y, undefined, previous);
+    pointerPositions.set(tabId, { x: msg.x, y: msg.y });
+  }
   else return { ok: false };
   return sendInput(tabId, commands);
 }
@@ -331,13 +505,13 @@ function closeLoginTab(tabId) {
   releaseDebugger(tabId);
   const winId = tabWindows.get(tabId);
   tabWindows.delete(tabId);
+  closingWindows += 1;
   if (winId != null) {
-    closingWindows += 1;
     return chrome.windows.remove(winId)
       .catch(() => chrome.tabs.remove(tabId).catch(() => {}))
       .finally(() => { closingWindows -= 1; });
   }
-  return chrome.tabs.remove(tabId).catch(() => {});
+  return chrome.tabs.remove(tabId).catch(() => {}).finally(() => { closingWindows -= 1; });
 }
 
 // Proxies come only from the helper (its PROXIES_FILE). Without a list, logins use the
@@ -354,6 +528,11 @@ let clearingChromeProxy = false;
 const tabRoutes = new Map(); // tabId -> route (null = own connection), Firefox only
 let chromeRoute = null; // the route Chrome's proxy setting points at now
 const waitingJobs = [];
+const routeRestUntil = new Map(); // route key -> time it may be used again
+const routeChallengeStrikes = new Map(); // route key -> recent challenge timestamps
+const queueTimers = new Map(); // job id -> queue-expiry timer
+const jobWatchdogs = new Map(); // tab id -> local timeout timer
+const notificationTabs = new Map(); // notification id -> tab id
 
 function usingProxies() {
   return !!(proxyList && proxyList.proxies.length);
@@ -377,16 +556,284 @@ function pumpJobs() {
     return;
   }
   while (waitingJobs.length) {
-    if (tabJobs.size + startingJobs.size + closingWindows > 0) return;
+    if (tabJobs.size + startingJobs.size + closingWindows + finishingJobs > 0) return;
     startJob(waitingJobs.shift()).finally(pumpJobs);
   }
 }
 
-function nextRoute() {
-  if (!usingProxies()) return null;
-  const route = proxyList.routes[proxyIndex % proxyList.routes.length];
-  proxyIndex = (proxyIndex + 1) % proxyList.routes.length;
-  return route;
+// Next route that is not resting after a failure. Returns { allResting: true }
+// when every route (including the browser's own connection) is cooling down.
+function pickRoute(now = Date.now()) {
+  const routes = usingProxies() ? proxyList.routes : [null];
+  for (let i = 0; i < routes.length; i++) {
+    const index = (proxyIndex + i) % routes.length;
+    const route = routes[index];
+    const key = proxies.routeOf(route);
+    const until = routeRestUntil.get(key) || 0;
+    if (until > now) continue;
+    if (until) routeRestUntil.delete(key);
+    if (usingProxies()) proxyIndex = (index + 1) % routes.length;
+    return { route, allResting: false };
+  }
+  return { route: null, allResting: true };
+}
+
+function noteRouteOutcome(job, result) {
+  const key = proxies.routeOf(job.route);
+  if (job.challenged) {
+    const now = Date.now();
+    const recent = (routeChallengeStrikes.get(key) || [])
+      .filter((time) => now - time < CHALLENGE_STRIKE_WINDOW_MS);
+    recent.push(now);
+    routeChallengeStrikes.set(key, recent);
+    if (recent.length >= CHALLENGE_STRIKE_COUNT && !(job.route && job.route.rotating)) {
+      const until = now + CHALLENGE_COOLDOWN_MS;
+      if ((routeRestUntil.get(key) || 0) < until) routeRestUntil.set(key, until);
+      log(`${proxies.label(job.route)} had ${recent.length} challenges recently; resting it for ${Math.round(CHALLENGE_COOLDOWN_MS / 60_000)} min`);
+    }
+  } else if (result.status === 'SUCCESS') {
+    routeChallengeStrikes.delete(key);
+  }
+  if (!(result.routeFailed === true)) {
+    if (result.status === 'SUCCESS' && routeRestUntil.delete(key)) {
+      log(`${proxies.label(job.route)} works again`);
+    }
+    return;
+  }
+  // A rotating proxy gets a new IP on the next request: resting it would only stop logins.
+  if (job.route && job.route.rotating) return;
+  routeRestUntil.set(key, Date.now() + ROUTE_COOLDOWN_MS);
+  log(`${proxies.label(job.route)} failed; resting it for ${Math.round(ROUTE_COOLDOWN_MS / 60_000)} min`);
+}
+
+// -- WebRTC leak guard ----------------------------------------------------------
+// Proxy settings only cover HTTP traffic. While a proxied login runs, stop WebRTC
+// from opening non-proxied UDP sockets that reveal the real IP; restore the
+// browser's previous setting as soon as the job ends.
+const webRtcSetting = chrome.privacy && chrome.privacy.network
+  ? chrome.privacy.network.webRTCIPHandlingPolicy
+  : null;
+const WEBRTC_SAVED_KEY = 'poliswagWebRtcSaved';
+let webRtcGuardActive = false;
+
+function chromeSettingGet(setting, details) {
+  return new Promise((resolve) => {
+    try {
+      setting.get(details, (result) => {
+        void chrome.runtime.lastError;
+        resolve(result ? result.value : undefined);
+      });
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
+function chromeSettingSet(setting, value, scope) {
+  return new Promise((resolve) => {
+    try {
+      const details = { value };
+      if (scope) details.scope = scope;
+      setting.set(details, () => {
+        const failed = !!chrome.runtime.lastError;
+        resolve(!failed);
+      });
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+function chromeSettingClear(setting, scope) {
+  return new Promise((resolve) => {
+    try {
+      const details = {};
+      if (scope) details.scope = scope;
+      setting.clear(details, () => {
+        void chrome.runtime.lastError;
+        resolve();
+      });
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function restoreSavedWebRtc() {
+  if (!webRtcSetting) return;
+  let saved = null;
+  try {
+    const raw = sessionStorage.getItem(WEBRTC_SAVED_KEY);
+    if (raw) saved = JSON.parse(raw);
+    sessionStorage.removeItem(WEBRTC_SAVED_KEY);
+  } catch {}
+  if (!saved) return;
+  if (saved.regular !== undefined) await chromeSettingSet(webRtcSetting, saved.regular, 'regular');
+  if (saved.incognito !== undefined) {
+    await chromeSettingSet(webRtcSetting, saved.incognito, 'incognito_persistent');
+  } else if (incognitoMode) {
+    await chromeSettingClear(webRtcSetting, 'incognito_persistent');
+  }
+  log('restored the WebRTC setting saved before an earlier login');
+}
+
+async function enableWebRtcGuard() {
+  if (!webRtcSetting || webRtcGuardActive) return;
+  try {
+    const regular = await chromeSettingGet(webRtcSetting, {});
+    if (regular === undefined) {
+      log('WebRTC leak guard unavailable: could not read the browser setting');
+      return;
+    }
+    const saved = { regular };
+    if (incognitoMode) {
+      const incognito = await chromeSettingGet(webRtcSetting, { incognito: true });
+      if (incognito !== undefined) saved.incognito = incognito;
+    }
+    try { sessionStorage.setItem(WEBRTC_SAVED_KEY, JSON.stringify(saved)); } catch {}
+    const regularSet = await chromeSettingSet(webRtcSetting, 'disable_non_proxied_udp', 'regular');
+    let incognitoSet = true;
+    if (incognitoMode) incognitoSet = await chromeSettingSet(webRtcSetting, 'disable_non_proxied_udp', 'incognito_persistent');
+    if (regularSet || incognitoSet) {
+      webRtcGuardActive = true;
+      log('WebRTC leak guard on for this proxied login (disable_non_proxied_udp)');
+    }
+  } catch {}
+}
+
+async function disableWebRtcGuard() {
+  if (!webRtcSetting || !webRtcGuardActive) return;
+  webRtcGuardActive = false;
+  try {
+    let saved = null;
+    try {
+      const raw = sessionStorage.getItem(WEBRTC_SAVED_KEY);
+      if (raw) saved = JSON.parse(raw);
+      sessionStorage.removeItem(WEBRTC_SAVED_KEY);
+    } catch {}
+    if (saved) {
+      if (saved.regular !== undefined) await chromeSettingSet(webRtcSetting, saved.regular, 'regular');
+      else await chromeSettingClear(webRtcSetting, 'regular');
+      if (incognitoMode) {
+        if (saved.incognito !== undefined) await chromeSettingSet(webRtcSetting, saved.incognito, 'incognito_persistent');
+        else await chromeSettingClear(webRtcSetting, 'incognito_persistent');
+      }
+    }
+    log('WebRTC leak guard restored');
+  } catch {}
+}
+
+function evaluateFingerprint(job) {
+  if (!job || !job._fingerprint || job._fingerprintLogged || typeof fingerprint === 'undefined') return;
+  job._fingerprintLogged = true;
+  const warnings = fingerprint.compare(job._fingerprint, job._headers || {});
+  const extra = fingerprint.describe(job._fingerprint);
+  log(`job ${shortId(job.id)} — browser check: ${warnings.length ? warnings.join('; ') : 'OK'}${extra ? ` (${extra})` : ''}`);
+}
+
+window.addEventListener('pagehide', () => {
+  void disableWebRtcGuard();
+});
+
+function timeoutFor(job) {
+  const raw = Number(job.timeout_ms);
+  if (Number.isFinite(raw) && raw >= 5000) return raw;
+  return DEFAULT_JOB_TIMEOUT_MS;
+}
+
+function clearQueueTimer(id) {
+  const timer = queueTimers.get(id);
+  if (timer) {
+    clearTimeout(timer);
+    queueTimers.delete(id);
+  }
+}
+
+function armQueueTimer(job) {
+  clearQueueTimer(job.id);
+  const wait = Math.max(1000, timeoutFor(job) - 1500);
+  queueTimers.set(job.id, setTimeout(() => {
+    queueTimers.delete(job.id);
+    const index = waitingJobs.findIndex((item) => item.id === job.id);
+    if (index < 0) return;
+    const [dropped] = waitingJobs.splice(index, 1);
+    stats.total += 1;
+    stats.failed += 1;
+    sendResult({
+      id: dropped.id, status: 'ERROR', reason: 'local queue timeout', category: 'local_timeout',
+    });
+    log(`job ${shortId(dropped.id)} ${dropped.username || 'unknown'} -> ERROR (waited too long in queue)`);
+    render();
+  }, wait));
+}
+
+function armJobWatchdog(tabId, job) {
+  clearJobWatchdog(tabId);
+  const remaining = Math.max(2000, (job._receivedAt || Date.now()) + timeoutFor(job) - 800 - Date.now());
+  jobWatchdogs.set(tabId, setTimeout(() => {
+    jobWatchdogs.delete(tabId);
+    if (!tabJobs.has(tabId)) return;
+    finishJob(tabId, { status: 'ERROR', reason: 'local timeout', category: 'local_timeout' });
+  }, remaining));
+}
+
+function clearJobWatchdog(tabId) {
+  const timer = jobWatchdogs.get(tabId);
+  if (timer) {
+    clearTimeout(timer);
+    jobWatchdogs.delete(tabId);
+  }
+}
+
+function persistOpenTabs() {
+  try {
+    const entries = [...tabJobs.entries()].map(([tabId, job]) => ({
+      tabId,
+      windowId: tabWindows.get(tabId) || null,
+      jobId: job.id,
+    }));
+    if (entries.length === 0) sessionStorage.removeItem(OPEN_TABS_KEY);
+    else sessionStorage.setItem(OPEN_TABS_KEY, JSON.stringify(entries));
+  } catch {}
+}
+
+async function recoverOpenTabs() {
+  let entries = [];
+  try {
+    const raw = sessionStorage.getItem(OPEN_TABS_KEY);
+    if (raw) entries = JSON.parse(raw);
+    sessionStorage.removeItem(OPEN_TABS_KEY);
+  } catch {}
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  let closed = 0;
+  for (const entry of entries) {
+    if (!entry || typeof entry.tabId !== 'number') continue;
+    try {
+      if (typeof entry.windowId === 'number') {
+        await chrome.windows.remove(entry.windowId).catch(() => chrome.tabs.remove(entry.tabId).catch(() => {}));
+      } else {
+        await chrome.tabs.remove(entry.tabId).catch(() => {});
+      }
+      closed += 1;
+    } catch {}
+  }
+  if (closed > 0) log(`closed ${closed} stale login ${closed === 1 ? 'tab' : 'tabs'} from the previous page load`);
+}
+
+function outcomeCategory(result) {
+  if (result.category) return result.category;
+  if (result.status === 'SUCCESS') return 'success';
+  if (result.status === 'INVALID') return 'invalid';
+  if (result.status === 'BANNED') return 'banned';
+  const reason = String(result.reason || '').toLowerCase();
+  if (reason.includes('local timeout')) return 'local_timeout';
+  if (reason.includes('queue timeout')) return 'local_timeout';
+  if (reason.includes('proxy') || reason.includes('resting')) return 'proxy';
+  if (reason.includes('imperva') || reason.includes('bot check') || reason.includes('blocked')) return 'blocked';
+  if (reason.includes('page load error') || reason.includes('navigate tab') || reason.includes('create tab')) return 'load_error';
+  if (reason.includes('unrecognized')) return 'unknown_page';
+  if (result.routeFailed) return 'route_failed';
+  return 'error';
 }
 
 // Chrome: point the browser's proxy setting for access.pokemon.com at the route.
@@ -579,12 +1026,16 @@ async function checkHelperHealth() {
 }
 
 function sendResult(msg) {
-  const payload = JSON.stringify({
+  const body = {
     type: 'result',
     id: msg.id,
     status: msg.status,
     login_code: msg.login_code,
-  });
+  };
+  if (msg.reason) body.reason = String(msg.reason).slice(0, 240);
+  if (msg.category) body.category = msg.category;
+  if (msg.route_failed === true) body.route_failed = true;
+  const payload = JSON.stringify(body);
   if (ws && ws.readyState === WebSocket.OPEN) {
     try {
       ws.send(payload);
@@ -622,6 +1073,9 @@ function validateJobUrl(rawUrl) {
   if (parsed.hostname !== 'access.pokemon.com') {
     return { ok: false, reason: `disallowed URL host: ${parsed.hostname}` };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, reason: 'disallowed URL userinfo' };
+  }
   return { ok: true };
 }
 
@@ -643,7 +1097,8 @@ function connect() {
   const url = urls[wsUrlIdx % urls.length]; // display/log form: never includes the token
   let sock;
   try {
-    sock = new WebSocket(helperUrl.withWorkerParams(url, WORKER_ID, settings.workerToken));
+    const sockUrl = helperUrl.withWorkerParams(url, WORKER_ID, settings.workerToken) + '&client=extension';
+    sock = new WebSocket(sockUrl);
   } catch {
     // Do not log the exception: its message can contain the full URL (and token).
     failedTransports.add(transportName(url));
@@ -660,6 +1115,7 @@ function connect() {
     helperHealth = 'up';
     setStatus(true);
     log(`connected to PoliswagPTCAuth (${url})`);
+    sendCapabilities();
     flushPendingResults();
   };
   sock.onclose = (ev) => {
@@ -684,6 +1140,8 @@ function connect() {
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
     if (msg.type === 'job') {
+      msg._receivedAt = Date.now();
+      armQueueTimer(msg);
       waitingJobs.push(msg);
       pumpJobs();
     } else if (msg.type === 'proxies') setProxyList(msg.proxies);
@@ -692,17 +1150,41 @@ function connect() {
   };
 }
 
+function sendCapabilities() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify({
+      type: 'capabilities',
+      client: 'extension',
+      engine: IS_FIREFOX_FAMILY ? 'firefox' : 'chromium',
+      trusted_input: !!(settings.trustedInput && CAN_TRUST_INPUT),
+      manual_login: !!settings.manualLogin,
+    }));
+  } catch {}
+}
+
 async function startJob(job) {
   const startedAt = Date.now();
+  clearQueueTimer(job.id);
   const check = validateJobUrl(job.url);
   if (!check.ok) {
     stats.total += 1;
     stats.failed += 1;
-    sendResult({ id: job.id, status: 'ERROR' });
+    sendResult({ id: job.id, status: 'ERROR', reason: check.reason, category: 'bad_url' });
     log(`job ${shortId(job.id)} ${job.username || 'unknown'} -> ERROR (${check.reason})`);
     render();
     return;
   }
+  const choice = pickRoute();
+  if (choice.allResting) {
+    stats.total += 1;
+    stats.failed += 1;
+    sendResult({ id: job.id, status: 'ERROR', reason: 'every proxy is resting after a failure', category: 'proxy' });
+    log(`job ${shortId(job.id)} ${job.username} -> ERROR (every proxy is resting after a failure)`);
+    render();
+    return;
+  }
+  const route = choice.route;
 
   const active = !IS_FIREFOX_FAMILY;
   log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} profile`
@@ -721,7 +1203,7 @@ async function startJob(job) {
     const reason = `could not create tab: ${err && err.message ? err.message : err}`;
     stats.total += 1;
     stats.failed += 1;
-    sendResult({ id: job.id, status: 'ERROR' });
+    sendResult({ id: job.id, status: 'ERROR', reason, category: 'load_error' });
     log(`job ${shortId(job.id)} ${job.username} -> ERROR (${reason})`);
     render();
     return;
@@ -738,8 +1220,9 @@ async function startJob(job) {
     return;
   }
   startingJobs.delete(job.id);
-  const route = nextRoute();
-  tabJobs.set(tab.id, { ...job, startedAt });
+  tabJobs.set(tab.id, { ...job, startedAt, route, incognito: tab.incognito === true });
+  persistOpenTabs();
+  armJobWatchdog(tab.id, job);
   stats.total += 1;
   render();
 
@@ -753,6 +1236,20 @@ async function startJob(job) {
       finishJob(tab.id, { status: 'ERROR', reason: `could not set the proxy: ${err && err.message ? err.message : err}` });
       return;
     }
+  }
+
+  if (usingProxies() && route) await enableWebRtcGuard();
+
+  try {
+    await restoreRouteCookies(tab, route);
+  } catch (err) {
+    log(`job ${shortId(job.id)} — could not restore bot-check cookies: ${err && err.message ? err.message : err}`);
+  }
+
+  try {
+    await applyRouteEmulation(tab.id, route, job.id);
+  } catch (err) {
+    log(`job ${shortId(job.id)} — could not apply timezone/locale hints: ${err && err.message ? err.message : err}`);
   }
 
   try {
@@ -773,16 +1270,88 @@ async function focusTab(tabId) {
   }
 }
 
+function clearChallengeNotification(jobId) {
+  const id = `challenge-${jobId}`;
+  notificationTabs.delete(id);
+  try {
+    const result = chrome.notifications.clear(id);
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch {}
+}
+
+// Tells the page an hCaptcha frame appeared inside Imperva's iframe, so its stuck
+// timer stops. Sent a few times because the content script may still be loading.
+function noteChallengeOnPage(tabId) {
+  const send = () => {
+    if (!tabJobs.has(tabId)) return;
+    try {
+      chrome.tabs.sendMessage(tabId, { type: 'note-challenge' }, () => void chrome.runtime.lastError);
+    } catch {}
+  };
+  send();
+  setTimeout(send, 800);
+  setTimeout(send, 2500);
+}
+
+function reportChallenge(tabId, source) {
+  const job = tabJobs.get(tabId);
+  if (!job || challengedJobs.has(job.id)) return;
+  job.challenged = true;
+  challengedJobs.add(job.id);
+  stats.challenges += 1;
+  log(`job ${shortId(job.id)} ${job.username} — ${source || 'challenge'} after ${elapsed(job.startedAt)}, focusing tab`);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'challenge', id: job.id }));
+  }
+  render();
+  focusTab(tabId);
+  const notificationId = `challenge-${job.id}`;
+  notificationTabs.set(notificationId, tabId);
+  chrome.notifications.create(notificationId, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
+    title: 'PTC challenge needs attention',
+    message: `Focused the captcha tab for ${job.username}.`,
+  }, () => void chrome.runtime.lastError);
+}
+
+if (chrome.notifications && chrome.notifications.onClicked) {
+  chrome.notifications.onClicked.addListener((notificationId) => {
+    const tabId = notificationTabs.get(notificationId);
+    if (tabId != null) focusTab(tabId);
+    clearChallengeNotificationByKey(notificationId);
+  });
+}
+
+function clearChallengeNotificationByKey(notificationId) {
+  notificationTabs.delete(notificationId);
+  try {
+    const result = chrome.notifications.clear(notificationId);
+    if (result && typeof result.catch === 'function') result.catch(() => {});
+  } catch {}
+}
+
 function finishJob(tabId, result, { closeTab = true } = {}) {
   const job = tabJobs.get(tabId);
   if (!job) return;
   tabJobs.delete(tabId);
   tabRoutes.delete(tabId);
-  tabWindows.delete(tabId);
   challengedJobs.delete(job.id);
+  clearJobWatchdog(tabId);
+  persistOpenTabs();
+  clearChallengeNotification(job.id);
+  noteRouteOutcome(job, result);
+  evaluateFingerprint(job);
   if (result.status === 'SUCCESS') stats.success += 1;
   else stats.failed += 1;
-  sendResult({ id: job.id, status: result.status, login_code: result.login_code });
+  sendResult({
+    id: job.id,
+    status: result.status,
+    login_code: result.login_code,
+    reason: result.reason,
+    category: outcomeCategory(result),
+    route_failed: result.routeFailed === true,
+  });
   // Annotate non-success outcomes with the reason or the last page state seen, so the
   // log explains *why* a job ended (the server only sees the final status).
   const why = result.reason
@@ -790,18 +1359,35 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
     : (result.status !== 'SUCCESS' && job.lastState ? ` (last page: ${job.lastState})` : '');
   log(`job ${shortId(job.id)} ${job.username} -> ${result.status} in ${elapsed(job.startedAt)}${why}`);
   render();
-  if (closeTab) {
-    // Start the next login only when this one's window is fully closed.
-    closeLoginTab(tabId).finally(pumpJobs);
-  } else {
-    pumpJobs();
-  }
+  const proceed = () => {
+    if (closeTab) {
+      // Start the next login only when this one's window is fully closed.
+      closeLoginTab(tabId).finally(pumpJobs);
+    } else {
+      tabWindows.delete(tabId);
+      pumpJobs();
+    }
+  };
+  finishingJobs += 1;
+  const finalize = async () => {
+    try {
+      if (settings.reuseImpervaCookies) {
+        await saveRouteCookies(tabId, job.incognito === true, job.route, result.status === 'SUCCESS');
+      }
+    } catch {}
+    await disableWebRtcGuard();
+  };
+  finalize().finally(() => {
+    finishingJobs -= 1;
+    proceed();
+  });
 }
 
 // Server gave up on a job (e.g. it timed out and already answered Dragonite). Close the
 // lingering job tab. We do NOT send a result back — the server already settled it; the
 // tabJobs delete also stops onRemoved from re-reporting an ERROR.
 function cancelJob(id, status) {
+  clearQueueTimer(id);
   const waiting = waitingJobs.findIndex((job) => job.id === id);
   if (waiting >= 0) {
     const [job] = waitingJobs.splice(waiting, 1);
@@ -817,6 +1403,9 @@ function cancelJob(id, status) {
     tabJobs.delete(tabId);
     tabRoutes.delete(tabId);
     challengedJobs.delete(id);
+    clearJobWatchdog(tabId);
+    persistOpenTabs();
+    clearChallengeNotification(job.id);
     stats.failed += 1;
     const last = job.lastState ? ` (last page: ${job.lastState})` : '';
     log(`job ${shortId(id)} ${job.username} -> ${status} in ${elapsed(job.startedAt)} (server cancelled, closing tab)${last}`);
@@ -859,8 +1448,24 @@ chrome.webNavigation.onErrorOccurred.addListener((details) => {
   if (details.frameId !== 0 || !tabJobs.has(details.tabId)) return;
   captureCodeFromUrl(details); // the redirect that carries the code may itself not load
   if (!tabJobs.has(details.tabId) || !pageLogic.isLoadFailure(details.error, details.url)) return;
-  finishJob(details.tabId, { status: 'ERROR', reason: `page load error (${details.error})` });
+  finishJob(details.tabId, { status: 'ERROR', reason: `page load error (${details.error})`, routeFailed: true });
 });
+
+// hCaptcha renders inside Imperva's cross-origin iframe, so the top document cannot
+// reliably see it. Watch the frame request directly and hand the job to a person.
+if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
+  chrome.webRequest.onBeforeRequest.addListener((details) => {
+    if (!tabJobs.has(details.tabId)) return;
+    if (!pageLogic.isHCaptchaRequest(details.url)) return;
+    const job = tabJobs.get(details.tabId);
+    if (!job) return;
+    if (!challengedJobs.has(job.id)) {
+      log(`job ${shortId(job.id)} — hCaptcha frame requested`);
+    }
+    noteChallengeOnPage(details.tabId);
+    reportChallenge(details.tabId, 'hCaptcha frame');
+  }, { urls: ['https://*.hcaptcha.com/*', 'https://hcaptcha.com/*'] });
+}
 
 // The request headers the page really sends. CDP hides Cookie and often Referer, so
 // this is the only trustworthy place to see Origin/Referer/Sec-Fetch on the submit.
@@ -871,8 +1476,29 @@ const WANTED_HEADERS = new Set([
   'origin', 'referer', 'content-type', 'sec-fetch-site', 'sec-fetch-mode',
   'sec-fetch-dest', 'accept', 'accept-language', 'user-agent', 'upgrade-insecure-requests',
 ]);
+const WANTED_MAIN_HEADERS = new Set([
+  'user-agent', 'accept', 'accept-language', 'sec-ch-ua', 'sec-ch-ua-mobile',
+  'sec-ch-ua-platform', 'sec-ch-ua-platform-version', 'sec-ch-ua-full-version-list',
+  'sec-ch-ua-model', 'sec-ch-ua-arch', 'sec-ch-ua-bitness', 'sec-ch-ua-wow64',
+  'sec-ch-ua-form-factors', 'sec-fetch-site', 'sec-fetch-mode', 'sec-fetch-dest',
+  'sec-fetch-user', 'upgrade-insecure-requests',
+]);
 if (chrome.webRequest && chrome.webRequest.onBeforeSendHeaders) {
   chrome.webRequest.onBeforeSendHeaders.addListener((details) => {
+    if (details.requestHeaders && details.type === 'main_frame' && tabJobs.has(details.tabId) && !details.url.startsWith('about:')) {
+      const job = tabJobs.get(details.tabId);
+      if (job && !job._mainHeadersLogged) {
+        job._mainHeadersLogged = true;
+        const picked = {};
+        for (const h of details.requestHeaders || []) {
+          const name = (h.name || '').toLowerCase();
+          if (WANTED_MAIN_HEADERS.has(name)) picked[name] = h.value;
+        }
+        job._headers = picked;
+        log(`job ${shortId(job.id)} — main frame headers: ${JSON.stringify(picked)}`);
+        evaluateFingerprint(job);
+      }
+    }
     if (details.method !== 'POST' || !tabJobs.has(details.tabId)) return;
     let path = details.url;
     try { path = new URL(details.url).pathname; } catch {}
@@ -966,7 +1592,7 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
           : edgeChallenge
             ? 'blocked by Imperva (challenge page): this IP is refused before the login'
             : `blocked by the bot check (HTTP ${code})`;
-        finishJob(blockedTab, { status: 'ERROR', reason });
+        finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: true });
       });
     }
   }, { urls: ['https://access.pokemon.com/*'] }, ['responseHeaders', ...EXTRA_HEADERS]);
@@ -981,7 +1607,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   if (msg.type === 'native-status') {
-    sendResponse({ ok: !!(settings.trustedInput && CAN_TRUST_INPUT) });
+    if (settings.trustedInput && !CAN_TRUST_INPUT) {
+      sendResponse({ ok: false, warning: 'trusted input needs Chrome; using page events' });
+    } else {
+      sendResponse({ ok: !!(settings.trustedInput && CAN_TRUST_INPUT) });
+    }
+    return false;
+  }
+  if (msg.type === 'input-fallback' && tabId && tabJobs.has(tabId) && !inputFallbackWarned.has(tabId)) {
+    inputFallbackWarned.add(tabId);
+    log(`job ${shortId(tabJobs.get(tabId).id)} — ${msg.reason || 'trusted input unavailable; using page events (isTrusted=false)'}`);
     return false;
   }
   // Not our tab: stay silent. A second control tab answering "no job" first would
@@ -1003,6 +1638,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     handleNativeInput(tabId, msg).then(sendResponse);
     return true;
   }
+  if (msg.type === 'fingerprint') {
+    if (!job._fingerprint && msg.snapshot) {
+      job._fingerprint = msg.snapshot;
+      evaluateFingerprint(job);
+    }
+    return false;
+  }
   if (msg.type === 'need-credentials') {
     sendResponse({ job: true, username: job.username, password: job.password });
     return true;
@@ -1016,25 +1658,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
   if (msg.type === 'challenge') {
-    if (challengedJobs.has(job.id)) return;
-    challengedJobs.add(job.id);
-    stats.challenges += 1;
-    log(`job ${shortId(job.id)} ${job.username} — challenge after ${elapsed(job.startedAt)}, focusing tab`);
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'challenge', id: job.id }));
-    }
-    render();
-    focusTab(tabId);
-    chrome.notifications.create(`challenge-${job.id}`, {
-      type: 'basic',
-      iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
-      title: 'PTC challenge needs attention',
-      message: `Focused the captcha tab for ${job.username}.`,
-    });
+    reportChallenge(tabId, 'challenge');
     return;
   }
   if (msg.type === 'result') {
-    finishJob(tabId, { status: msg.status, login_code: msg.login_code });
+    if (msg.diagnostics) log(`job ${shortId(job.id)} — page summary: ${msg.diagnostics}`);
+    finishJob(tabId, {
+      status: msg.status, login_code: msg.login_code, reason: msg.reason, category: msg.category,
+      routeFailed: msg.route_failed === true,
+    });
     return;
   }
 });
@@ -1043,6 +1675,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // hang to timeout. finishJob logs it with the reason and duration; closeTab:false because
 // the tab is already gone.
 chrome.tabs.onRemoved.addListener((tabId) => {
+  clearJobWatchdog(tabId);
   if (tabJobs.has(tabId)) {
     finishJob(tabId, { status: 'ERROR', reason: 'job tab closed' }, { closeTab: false });
   }
@@ -1118,13 +1751,15 @@ function reconnectNow() {
 function applySettings(stored) {
   settings.helperUrl = typeof stored.helperUrl === 'string' ? stored.helperUrl : '';
   settings.workerToken = typeof stored.workerToken === 'string' ? stored.workerToken : '';
-  settings.trustedInput = stored.trustedInput === true && CAN_TRUST_INPUT;
+  settings.trustedInput = stored.trustedInput !== false && CAN_TRUST_INPUT;
   if (trustedInputEl) {
     trustedInputEl.checked = settings.trustedInput;
     trustedInputEl.disabled = !CAN_TRUST_INPUT;
   }
   settings.manualLogin = stored.manualLogin === true;
   if (manualLoginEl) manualLoginEl.checked = settings.manualLogin;
+  settings.reuseImpervaCookies = stored.reuseImpervaCookies !== false;
+  if (reuseImpervaCookiesEl) reuseImpervaCookiesEl.checked = settings.reuseImpervaCookies;
   helper = helperUrl.normalizeHelperUrl(settings.helperUrl);
   helperUrlInputEl.value = settings.helperUrl;
   workerTokenInputEl.value = settings.workerToken;
@@ -1168,6 +1803,7 @@ if (manualLoginEl) {
       await chrome.storage.local.set({ manualLogin: settings.manualLogin });
     } catch {}
     log(`manual login ${settings.manualLogin ? 'on: the window is opened and focused, you type the credentials' : 'off'}`);
+    sendCapabilities();
   });
 }
 
@@ -1184,7 +1820,33 @@ if (trustedInputEl) {
       await chrome.storage.local.set({ trustedInput: settings.trustedInput });
     } catch {}
     log(`trusted input ${settings.trustedInput ? 'on: clicks and keys go through the debugger' : 'off'}`);
+    sendCapabilities();
   });
+}
+
+if (reuseImpervaCookiesEl) {
+  reuseImpervaCookiesEl.addEventListener('change', async () => {
+    settings.reuseImpervaCookies = reuseImpervaCookiesEl.checked;
+    try {
+      await chrome.storage.local.set({ reuseImpervaCookies: settings.reuseImpervaCookies });
+    } catch {}
+    log(`reuse bot-check cookies ${settings.reuseImpervaCookies ? 'on: Imperva cookies of good logins are kept per route' : 'off'}`);
+  });
+}
+
+function logBrowserCheck() {
+  const info = {
+    isFirefox: IS_FIREFOX_FAMILY,
+    incognitoMode,
+    trustedInput: settings.trustedInput,
+    canTrustInput: CAN_TRUST_INPUT,
+    manualLogin: settings.manualLogin,
+    reuseImpervaCookies: settings.reuseImpervaCookies,
+    webdriver: navigator.webdriver === true,
+    ua: navigator.userAgent,
+  };
+  log(`browser check: ${browserAudit.describe(info)}`);
+  for (const warning of browserAudit.audit(info)) log(`browser check warning: ${warning}`);
 }
 
 async function start() {
@@ -1199,12 +1861,17 @@ async function start() {
   }
   let stored = {};
   try {
-    stored = await chrome.storage.local.get({ helperUrl: '', workerToken: '', trustedInput: false, manualLogin: false });
+    stored = await chrome.storage.local.get({
+      helperUrl: '', workerToken: '', trustedInput: true, manualLogin: false, reuseImpervaCookies: true,
+    });
   } catch (err) {
     log(`could not load helper settings, using the local helper: ${err && err.message ? err.message : err}`);
   }
   applySettings(stored || {});
   if (!helper.local) log(`using ${describeHelper()}`);
+  await recoverOpenTabs();
+  await restoreSavedWebRtc();
+  logBrowserCheck();
   // Chrome keeps the proxy setting after a crash or a restart. Start without it: a
   // login only uses a proxy that the helper's list gives now.
   if (!PER_TAB_PROXY && chrome.proxy) await chrome.proxy.settings.clear({ scope: 'regular' }).catch(() => {});

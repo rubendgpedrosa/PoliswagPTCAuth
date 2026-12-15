@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PoliswagPTCAuth leak self-check</title>
+  <style>
+    body { font: 14px/1.5 system-ui, sans-serif; margin: 24px auto; max-width: 960px; padding: 0 16px; background: #0e131a; color: #e8eef7; }
+    h1 { font-size: 22px; }
+    label { display: block; margin-top: 12px; color: #b8c3d3; }
+    input { width: 100%; box-sizing: border-box; padding: 8px 10px; background: #161e2a; border: 1px solid #2c3748; border-radius: 8px; color: #e8eef7; }
+    button { margin-top: 14px; padding: 9px 18px; border: 0; border-radius: 8px; background: #d97757; color: #150c08; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    section { margin-top: 18px; }
+    h2 { font-size: 15px; margin: 0 0 6px; color: #b8c3d3; }
+    pre { margin: 0; padding: 12px; background: #070b11; border: 1px solid #253041; border-radius: 10px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+    #status { margin-top: 12px; font-weight: 600; color: #f0c36a; }
+  </style>
+</head>
+<body>
+  <h1>Leak self-check</h1>
+  <p>Open this page in the same browser/profile you use for logins. It checks headers vs JavaScript fingerprint and whether WebRTC exposes an IP. No data leaves the page except the echo and STUN requests you configure.</p>
+  <label>Helper echo URL
+    <input id="echoUrl" type="url" value="http://127.0.0.1:5090/api/v1/echo" />
+  </label>
+  <label>STUN server
+    <input id="stunServer" type="text" value="stun:stun.cloudflare.com:3478" />
+  </label>
+  <button id="run" type="button">Run check</button>
+  <div id="status"></div>
+  <section><h2>Warnings</h2><pre id="warnings"></pre></section>
+  <section><h2>Notes</h2><pre id="notes"></pre></section>
+  <section><h2>Echo response (headers + IP seen by helper)</h2><pre id="headers"></pre></section>
+  <section><h2>WebRTC candidates</h2><pre id="candidates"></pre></section>
+  <section><h2>JavaScript fingerprint</h2><pre id="fingerprint"></pre></section>
+  <script src="leak_check.js"></script>
+</body>
+</html>

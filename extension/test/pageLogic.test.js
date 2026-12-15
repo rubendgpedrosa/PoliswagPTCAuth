@@ -171,3 +171,34 @@ test('isLoadFailure: a load error ends the login, an aborted load does not', () 
   assert.strictEqual(isLoadFailure('Error code 2152398850', 'https://access.pokemon.com/login'), false);
   assert.strictEqual(isLoadFailure('net::ERR_UNKNOWN_URL_SCHEME', 'pokemongo://state=s,code=c'), false);
 });
+
+test('isHCaptchaRequest matches only the hCaptcha frame document', () => {
+  assert.strictEqual(
+    pageLogic.isHCaptchaRequest('https://newassets.hcaptcha.com/captcha/v1/abc/static/hcaptcha.html'),
+    true
+  );
+  assert.strictEqual(pageLogic.isHCaptchaRequest('https://js.hcaptcha.com/1/api.js'), false);
+  assert.strictEqual(pageLogic.isHCaptchaRequest('https://hcaptcha.com.example.net/x/hcaptcha.html'), false);
+  assert.strictEqual(pageLogic.isHCaptchaRequest('https://access.pokemon.com/login'), false);
+  assert.strictEqual(pageLogic.isHCaptchaRequest(null), false);
+});
+
+test('classifyPage recognizes additional invalid-credential wordings', () => {
+  assert.strictEqual(classifyPage('<html></html>', 'Incorrect email or password.'), 'invalid');
+  assert.strictEqual(classifyPage('<html></html>', 'Invalid password. Try again.'), 'invalid');
+  assert.strictEqual(classifyPage('<p>Forgot password?</p><input type="password" name="password">', 'Forgot password?'), 'login');
+});
+
+test('describePage summarizes a failed page without field values', () => {
+  const html = '<html><head><title>PTC Login</title></head><body>' +
+    '<input name="username" value="secret-user"><input name="password" type="password" value="secret-pass">' +
+    '<div aria-invalid="true">Try again</div></body></html>';
+  const summary = pageLogic.describePage(html, 'Sign in Try again');
+  assert.match(summary, /title="PTC Login"/);
+  assert.match(summary, /text="Sign in Try again"/);
+  assert.match(summary, /password/);
+  assert.match(summary, /username/);
+  assert.match(summary, /invalid-field/);
+  assert.ok(!summary.includes('secret-user'));
+  assert.ok(!summary.includes('secret-pass'));
+});

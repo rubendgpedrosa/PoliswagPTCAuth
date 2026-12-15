@@ -73,13 +73,26 @@ type workerConn struct {
 	conn   *websocket.Conn
 	mu     sync.Mutex // serializes writes
 	active int        // jobs in progress on this connection; guarded by App.mu
+	// Advertised by the worker (query parameter or capabilities message).
+	client       string // "extension", "android", or ""
+	engine       string
+	trustedInput bool
+	manualLogin  bool
 }
 
 type wsMessage struct {
-	Type      string `json:"type"`
-	ID        string `json:"id,omitempty"`
-	Status    string `json:"status,omitempty"`
-	LoginCode string `json:"login_code,omitempty"`
+	Type        string `json:"type"`
+	ID          string `json:"id,omitempty"`
+	Status      string `json:"status,omitempty"`
+	LoginCode   string `json:"login_code,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Category    string `json:"category,omitempty"`
+	RouteFailed bool   `json:"route_failed,omitempty"`
+	Engine      string `json:"engine,omitempty"`
+	// Sent in a "capabilities" message.
+	Client       string `json:"client,omitempty"`
+	TrustedInput bool   `json:"trusted_input,omitempty"`
+	ManualLogin  bool   `json:"manual_login,omitempty"`
 	// Sent in an "info" message: this helper's version and the newest released one.
 	HelperVersion string `json:"helper_version,omitempty"`
 	LatestVersion string `json:"latest_version,omitempty"`
@@ -137,11 +150,51 @@ func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", a.handleHealth)
 	mux.HandleFunc("/api/v1/login-code", a.handleLoginCode)
+	mux.HandleFunc("/api/v1/echo", a.handleEcho)
 	mux.HandleFunc("/ws", a.handleWS)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		sendJSON(w, http.StatusNotFound, map[string]string{"status": "ERROR"})
 	})
 	return mux
+}
+
+// Diagnostic endpoint for the leak self-check page: reports the caller's address
+// and a small set of browser header values. No cookies, tokens or request bodies.
+func (a *App) handleEcho(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if r.Method != http.MethodGet {
+		sendJSON(w, http.StatusMethodNotAllowed, map[string]string{"status": "ERROR"})
+		return
+	}
+	wanted := map[string]bool{
+		"user-agent": true, "accept-language": true,
+		"sec-ch-ua": true, "sec-ch-ua-mobile": true, "sec-ch-ua-platform": true,
+		"sec-ch-ua-full-version-list": true, "sec-ch-ua-platform-version": true,
+		"sec-ch-ua-model": true, "sec-ch-ua-arch": true, "sec-ch-ua-bitness": true,
+		"sec-fetch-site": true, "sec-fetch-mode": true, "sec-fetch-dest": true,
+		"accept": true,
+	}
+	headers := map[string]string{}
+	for name, values := range r.Header {
+		key := strings.ToLower(name)
+		if wanted[key] && len(values) > 0 {
+			headers[key] = values[0]
+		}
+	}
+	forwarded := r.Header.Get("X-Forwarded-For")
+	if len(forwarded) > 200 {
+		forwarded = forwarded[:200]
+	}
+	sendJSON(w, http.StatusOK, map[string]any{
+		"ip":            hostOnly(r.RemoteAddr),
+		"forwarded_for": forwarded,
+		"headers":       headers,
+	})
 }
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -228,7 +281,7 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		// Dragonite gave up (or disconnected). Settle the job so it stops holding a slot,
 		// and tell the worker to close its page.
-		if a.queue.Settle(id, AuthResult{Status: "CANCELLED"}) {
+		if a.queue.Settle(id, AuthResult{Status: "CANCELLED", Category: "cancelled"}) {
 			a.logger.Printf("[http] caller went away for %s, cancelling job %s", payload.Username, shortID(id))
 		}
 		result = <-resultCh
@@ -237,7 +290,8 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 		a.sendCancel(id, result.Status, payload.Username)
 	}
 	a.release(id)
-	a.stats.RecordResult(result.Status)
+	a.stats.RecordResult(result.Status, result.Category)
+	a.stats.RecordEngine(result.Engine)
 	if result.Status == "INVALID" {
 		a.mu.Lock()
 		a.invalid[creds] = true
@@ -289,6 +343,10 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wc := &workerConn{id: workerID, conn: conn}
+	client := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("client")))
+	if client == "extension" || client == "android" {
+		wc.client = client
+	}
 
 	a.mu.Lock()
 	old := a.workers[workerID]
@@ -340,6 +398,26 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(pongWait))
 		switch msg.Type {
+		case "capabilities":
+			clientName := strings.ToLower(strings.TrimSpace(msg.Client))
+			if len(clientName) > 24 {
+				clientName = clientName[:24]
+			}
+			engineName := strings.TrimSpace(msg.Engine)
+			if len(engineName) > 80 {
+				engineName = engineName[:80]
+			}
+			a.mu.Lock()
+			if a.workers[workerID] == wc {
+				wc.client = clientName
+				wc.engine = engineName
+				wc.trustedInput = msg.TrustedInput
+				wc.manualLogin = msg.ManualLogin
+			}
+			a.mu.Unlock()
+			a.logger.Printf("[ws] worker %s capabilities: client=%s engine=%s trusted_input=%v manual_login=%v",
+				workerID, clientName, engineName, msg.TrustedInput, msg.ManualLogin)
+			a.dispatch()
 		case "result":
 			if msg.ID == "" {
 				continue
@@ -348,9 +426,25 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 				a.logger.Printf("[ws] ignored result %s from %s: not its job", shortID(msg.ID), workerID)
 				continue
 			}
-			a.logger.Printf("[ws] result %s %s from %s", shortID(msg.ID), msg.Status, workerID)
+			detail := ""
+			if msg.Category != "" {
+				detail += " category=" + msg.Category
+			}
+			if msg.Engine != "" {
+				detail += " engine=" + msg.Engine
+			}
+			if msg.Reason != "" {
+				detail += " reason=" + msg.Reason
+			}
+			if msg.RouteFailed {
+				detail += " route_failed=true"
+			}
+			a.logger.Printf("[ws] result %s %s from %s%s", shortID(msg.ID), msg.Status, workerID, detail)
 			a.release(msg.ID)
-			a.queue.Settle(msg.ID, AuthResult{Status: msg.Status, LoginCode: msg.LoginCode})
+			a.queue.Settle(msg.ID, AuthResult{
+				Status: msg.Status, LoginCode: msg.LoginCode,
+				Category: msg.Category, Reason: msg.Reason, Engine: msg.Engine,
+			})
 			a.dispatch()
 		case "challenge":
 			if msg.ID != "" {
@@ -392,7 +486,7 @@ func (a *App) expireJobsAfterGrace(wc *workerConn) {
 			if a.queue.Has(id) {
 				a.sendCancel(id, "ERROR", "")
 			}
-			if a.queue.Settle(id, AuthResult{Status: "ERROR"}) {
+			if a.queue.Settle(id, AuthResult{Status: "ERROR", Category: "lost"}) {
 				a.logger.Printf("[ws] job %s lost with worker %s's connection", shortID(id), wc.id)
 			}
 			a.release(id)
@@ -407,9 +501,12 @@ func (a *App) dispatch() {
 	for {
 		a.mu.Lock()
 		var wc *workerConn
+		bestScore := 0
 		for _, c := range a.workers {
-			if wc == nil || c.active < wc.active || (c.active == wc.active && c.id < wc.id) {
+			score := workerScore(c)
+			if wc == nil || score < bestScore || (score == bestScore && c.id < wc.id) {
 				wc = c
+				bestScore = score
 			}
 		}
 		if wc == nil {
@@ -427,11 +524,12 @@ func (a *App) dispatch() {
 
 		a.logger.Printf("[auth] dispatch job %s for %s to worker %s", shortID(job.ID), job.Username, wc.id)
 		if err := wc.send(map[string]any{
-			"type":     "job",
-			"id":       job.ID,
-			"username": job.Username,
-			"password": job.Password,
-			"url":      job.URL,
+			"type":       "job",
+			"id":         job.ID,
+			"username":   job.Username,
+			"password":   job.Password,
+			"url":        job.URL,
+			"timeout_ms": a.queue.timeout.Milliseconds(),
 		}); err != nil {
 			a.logger.Printf("[ws] dispatch failed for %s: %v", shortID(job.ID), err)
 			// The connection is broken. Drop it now, or the next jobs would pick
@@ -443,9 +541,24 @@ func (a *App) dispatch() {
 			a.mu.Unlock()
 			wc.close(websocket.CloseGoingAway, "send failed")
 			a.release(job.ID)
-			a.queue.Settle(job.ID, AuthResult{Status: "ERROR"})
+			a.queue.Settle(job.ID, AuthResult{Status: "ERROR", Category: "dispatch_failed"})
 		}
 	}
+}
+
+// Prefer a real-browser extension worker over an Android WebView worker when both
+// have room, and prefer a trusted/manual extension over a synthetic-input one.
+func workerScore(c *workerConn) int {
+	score := c.active * 10
+	switch c.client {
+	case "android":
+		score += 3
+	case "extension":
+		if !c.trustedInput && !c.manualLogin {
+			score += 1
+		}
+	}
+	return score
 }
 
 // release forgets which connection owned a job, freeing that worker's slot.

@@ -94,7 +94,34 @@ class UrlUtilsTest {
     @Test
     fun sanitizeUserAgent_stripsWvAndVersion4() {
         val defaultUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.122 Mobile Safari/537.36"
-        val expected = "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.6478.122 Mobile Safari/537.36"
+        val expected = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
         assertEquals(expected, UrlUtils.sanitizeUserAgent(defaultUa))
+    }
+
+    @Test
+    fun sanitizeUserAgent_keepsPreReductionChromeUa() {
+        val old = "Mozilla/5.0 (Linux; Android 9; Pixel 3 Build/PQ1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/98.0.4758.87 Mobile Safari/537.36"
+        assertEquals(
+            "Mozilla/5.0 (Linux; Android 9; Pixel 3) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.87 Mobile Safari/537.36",
+            UrlUtils.sanitizeUserAgent(old)
+        )
+    }
+
+    @Test
+    fun isLoginHost_matchesOnlyAccessPokemonCom() {
+        assertTrue(UrlUtils.isLoginHost("https://access.pokemon.com/login"))
+        assertFalse(UrlUtils.isLoginHost("https://example.com/callback?code=x"))
+        assertFalse(UrlUtils.isLoginHost(null))
+    }
+
+    @Test
+    fun isRouteFailureError_separatesNetworkErrorsFromUrlErrors() {
+        assertTrue(UrlUtils.isRouteFailureError(-2)) // host lookup
+        assertTrue(UrlUtils.isRouteFailureError(-5)) // proxy auth
+        assertTrue(UrlUtils.isRouteFailureError(-6)) // connect
+        assertTrue(UrlUtils.isRouteFailureError(-8)) // timeout
+        assertFalse(UrlUtils.isRouteFailureError(-10)) // unsupported scheme
+        assertFalse(UrlUtils.isRouteFailureError(-12)) // bad url
+        assertFalse(UrlUtils.isRouteFailureError(-16)) // unsafe resource
     }
 }

@@ -41,6 +41,16 @@ test('label never shows the password', () => {
   assert.strictEqual(label(null), "the browser's own connection");
 });
 
+test('optional timezone and locale annotations are parsed', () => {
+  const p = proxies.parseLine('user:pass@host:8080 TZ=Europe/London LANG=en-GB');
+  assert.strictEqual(p.timezone, 'Europe/London');
+  assert.strictEqual(p.locale, 'en-GB');
+  assert.doesNotThrow(() => proxies.parseLine('host:8080 TZ=UTC LANG=pt-BR'));
+  assert.throws(() => proxies.parseLine('host:8080 TZ=Not/AZone'));
+  assert.throws(() => proxies.parseLine('host:8080 LANG=en_US'));
+  assert.throws(() => proxies.parseLine('host:8080 something'));
+});
+
 test('pacScript sends only the PTC site through the proxy', () => {
   const pac = pacScript(parseLine('https://user:secret@[::1]:443'));
   assert.ok(pac.includes('"HTTPS [::1]:443"'));

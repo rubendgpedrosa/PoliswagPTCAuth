@@ -5,23 +5,23 @@ import android.content.Context
 import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
 import android.view.MotionEvent
-import android.view.WindowManager
-import android.widget.FrameLayout
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.webkit.CookieManager
 import android.webkit.HttpAuthHandler
-import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -29,6 +29,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebViewDatabase
+import android.widget.FrameLayout
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.JavaScriptExecutionWorld
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.UserAgentMetadata
@@ -36,6 +40,8 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
+import java.security.SecureRandom
+import java.util.Random
 
 /** How one login ended. */
 data class JobResult(
@@ -47,7 +53,11 @@ data class JobResult(
     /** Memory of the process that ran the login, at its end, in MB. 0 when not measured. */
     val memoryMb: Int = 0,
     /** The proxy (or the phone's own connection) failed, not the login: rest that route. */
-    val routeFailed: Boolean = false
+    val routeFailed: Boolean = false,
+    /** Browser engine label for helper statistics, e.g. "android-webview 130.0…". */
+    val engine: String = "",
+    /** The page showed a captcha challenge (not manual login). */
+    val challenged: Boolean = false
 )
 
 class WebViewJobRunner(
@@ -56,6 +66,8 @@ class WebViewJobRunner(
     private val proxy: ProxyEntry?,
     /** Put back the Imperva cookies of the last good login on this route (see ImpervaCookies). */
     private val reuseImpervaCookies: Boolean = false,
+    /** Leave the login form to a person, as the extension's manual login does. */
+    private val manualLogin: Boolean = false,
     private val onResult: (result: JobResult) -> Unit,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
     private val onStateChange: (jobId: String, state: String) -> Unit,
@@ -64,6 +76,8 @@ class WebViewJobRunner(
     private val appContext = context.applicationContext
     private val contextWrapper = MutableContextWrapper(appContext)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val random = Random()
+    private val bridgeName = newBridgeName()
 
     private var webView: WebView? = null
     private var overlayHost: FrameLayout? = null
@@ -72,11 +86,33 @@ class WebViewJobRunner(
     private var finished = false
     private var challengeReported = false
     private var proxyAuthTries = 0
+    private var hCaptchaSeen = false
+    private var fallbackInjected = false
+    private var fingerprintLogged = false
+    private var lastReplyProxy: JavaScriptReplyProxy? = null
+    private var pendingNoteChallenge = false
+    private var configuredMetadata: UserAgentMetadata? = null
+    private var requestHeadersLogged = false
+    private var mainFrameHeaders: Map<String, String> = emptyMap()
+    private var engineLabel = "android-webview"
     var lastState: String? = null
         private set
 
+    private val localTimeoutMs: Long = (job.timeoutMs - 1_000L).coerceIn(5_000L, 300_000L)
+
     private val timeoutRunnable = Runnable {
-        finishWithResult(Protocol.STATUS_ERROR, null, "local 10m timeout")
+        finishWithResult(Protocol.STATUS_ERROR, null, "local ${localTimeoutMs / 1000}s timeout")
+    }
+
+    // A bot-check page that loads no hCaptcha has nothing to solve: Imperva shows it when its
+    // cookie comes back wrong, for example through a proxy that changes IP on each request.
+    private val noCaptchaRunnable = Runnable {
+        if (hCaptchaSeen) return@Runnable
+        finishWithResult(
+            Protocol.STATUS_ERROR, null,
+            "bot-check page with no captcha (PTC refused its own cookie; a proxy that changes IP on each request causes this)",
+            routeFailed = true
+        )
     }
 
     fun start() {
@@ -108,7 +144,7 @@ class WebViewJobRunner(
         }
 
         val combinedScript = try {
-            PageScriptBuilder.loadCombinedScript(appContext)
+            PageScriptBuilder.loadCombinedScript(appContext, bridgeName, manualLogin)
         } catch (e: Exception) {
             finishWithResult(Protocol.STATUS_ERROR, null, "failed to load page script: ${e.message}")
             return
@@ -124,9 +160,6 @@ class WebViewJobRunner(
         // The app usually sits behind another app (the game) with this WebView off
         // screen. Keep its renderer at full priority so Android does not slow or kill it.
         wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-        // Real input: the page script calls these instead of dispatching synthetic
-        // events, so the page sees isTrusted=true touches and keystrokes.
-        wv.addJavascriptInterface(NativeInput(wv), "poliswagNativeInput")
 
         // Give the page a phone-sized viewport so responsive pages render properly.
         val dm = appContext.resources.displayMetrics
@@ -141,66 +174,121 @@ class WebViewJobRunner(
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
         }
-        presentAsChrome(settings)
+        val brand = presentAsChrome(settings)
+        // Bot-check trouble on one device often comes from its WebView: name it in the log.
+        val engine = WebViewCompat.getCurrentWebViewPackage(appContext)
+        engineLabel = buildString {
+            append("android-webview ")
+            append(engine?.versionName ?: "unknown")
+        }
+        onLog(
+            "job ${Protocol.shortId(job.id)} — WebView ${engine?.packageName ?: "unknown"} ${engine?.versionName ?: ""}, "
+                + "brand: $brand, UA: ${settings.userAgentString}"
+        )
 
         val allowedOrigins = setOf(ALLOWED_ORIGIN)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-            WebViewCompat.addWebMessageListener(
-                wv,
-                BRIDGE_NAME,
-                allowedOrigins
-            ) { view, message, _, isMainFrame, replyProxy ->
-                if (!isMainFrame) return@addWebMessageListener
-                val raw = message.data ?: return@addWebMessageListener
-                val msg = try {
-                    JSONObject(raw)
-                } catch (_: Exception) {
-                    return@addWebMessageListener
+        WebViewCompat.addWebMessageListener(
+            wv,
+            bridgeName,
+            allowedOrigins
+        ) { view, message, _, isMainFrame, replyProxy ->
+            if (!isMainFrame) return@addWebMessageListener
+            val raw = message.data ?: return@addWebMessageListener
+            val msg = try {
+                JSONObject(raw)
+            } catch (_: Exception) {
+                return@addWebMessageListener
+            }
+            lastReplyProxy = replyProxy
+            if (pendingNoteChallenge) {
+                pendingNoteChallenge = false
+                sendNoteChallenge(replyProxy)
+            }
+            val type = msg.optString("type", "")
+            if (finished || view !== webView) {
+                if (type == "need-credentials") {
+                    replyProxy.postMessage(
+                        JSONObject()
+                            .put("type", "credentials")
+                            .put("job", false)
+                            .toString()
+                    )
+                } else if (type == "native") {
+                    replyNative(replyProxy, msg.optString("id", ""), false)
                 }
-                val type = msg.optString("type", "")
-                if (finished || view !== webView) {
-                    if (type == "need-credentials") {
-                        replyProxy.postMessage(
-                            JSONObject()
-                                .put("type", "credentials")
-                                .put("job", false)
-                                .toString()
-                        )
-                    }
-                    return@addWebMessageListener
+                return@addWebMessageListener
+            }
+            when (type) {
+                "need-credentials" -> {
+                    replyProxy.postMessage(
+                        JSONObject()
+                            .put("type", "credentials")
+                            .put("job", true)
+                            .put("username", job.username)
+                            .put("password", job.password)
+                            .toString()
+                    )
                 }
-                when (type) {
-                    "need-credentials" -> {
-                        replyProxy.postMessage(
-                            JSONObject()
-                                .put("type", "credentials")
-                                .put("job", true)
-                                .put("username", job.username)
-                                .put("password", job.password)
-                                .toString()
-                        )
+                "native" -> handleNativeRequest(view, msg, replyProxy)
+                "fingerprint" -> handleFingerprint(msg)
+                "state" -> {
+                    val state = msg.optString("state", "")
+                    if (state.isNotEmpty()) {
+                        lastState = state
+                        if (state != "challenge") mainHandler.removeCallbacks(noCaptchaRunnable)
+                        onStateChange(job.id, state)
                     }
-                    "state" -> {
-                        val state = msg.optString("state", "")
-                        if (state.isNotEmpty()) {
-                            lastState = state
-                            onStateChange(job.id, state)
+                }
+                // Call a person only when there is a captcha to solve (see noCaptchaRunnable).
+                // Manual login uses the same screen without counting as a captcha challenge.
+                "challenge" -> {
+                    val manual = msg.optBoolean("manual", false)
+                    when {
+                        manual -> reportChallenge(wv, manual = true)
+                        hCaptchaSeen -> reportChallenge(wv, manual = false)
+                        else -> {
+                            mainHandler.removeCallbacks(noCaptchaRunnable)
+                            mainHandler.postDelayed(noCaptchaRunnable, NO_CAPTCHA_WAIT_MS)
                         }
                     }
-                    "challenge" -> reportChallenge(wv)
-                    "result" -> {
-                        val status = msg.optString("status", Protocol.STATUS_ERROR)
-                        val loginCode = msg.optString("login_code", "").ifEmpty { null }
-                        val routeFailed = msg.optBoolean("route_failed", false)
-                        finishWithResult(status, loginCode, null, routeFailed)
+                }
+                "result" -> {
+                    val status = msg.optString("status", Protocol.STATUS_ERROR)
+                    val loginCode = msg.optString("login_code", "").ifEmpty { null }
+                    val routeFailed = msg.optBoolean("route_failed", false)
+                    val reason = msg.optString("reason", "").ifEmpty { null }
+                    val diagnostics = msg.optString("diagnostics", "")
+                    if (diagnostics.isNotEmpty()) {
+                        onLog("job ${Protocol.shortId(job.id)} — page summary: $diagnostics")
                     }
+                    finishWithResult(status, loginCode, reason, routeFailed)
                 }
             }
         }
 
-        val useDocumentStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        if (useDocumentStart) {
-            WebViewCompat.addDocumentStartJavaScript(wv, combinedScript, allowedOrigins)
+        var useDocumentStart = false
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.JS_INJECTION_IN_FRAME_AND_WORLD)) {
+            try {
+                val pageWorld = WebViewCompat.getExecutionWorld(wv, JavaScriptExecutionWorld.PAGE_WORLD_NAME)
+                WebViewCompat.addJavaScriptOnEvent(
+                    wv,
+                    combinedScript,
+                    WebViewCompat.INJECTION_EVENT_DOCUMENT_START,
+                    allowedOrigins,
+                    pageWorld
+                )
+                useDocumentStart = true
+            } catch (_: Exception) {
+                useDocumentStart = false
+            }
+        }
+        if (!useDocumentStart && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            try {
+                WebViewCompat.addDocumentStartJavaScript(wv, combinedScript, allowedOrigins)
+                useDocumentStart = true
+            } catch (_: Exception) {
+                useDocumentStart = false
+            }
         }
 
         wv.webChromeClient = object : android.webkit.WebChromeClient() {
@@ -249,18 +337,42 @@ class WebViewJobRunner(
                 // only tells this job that a person is needed while the timeout still runs.
                 if (UrlUtils.isHCaptchaRequest(request.url?.toString())) {
                     mainHandler.post {
-                        if (finished || webView !== view || challengeReported) return@post
+                        if (finished || webView !== view) return@post
+                        hCaptchaSeen = true
+                        mainHandler.removeCallbacks(noCaptchaRunnable)
+                        if (challengeReported) return@post
                         onLog("job ${Protocol.shortId(job.id)} — hCaptcha on screen, waiting for a person")
                         // The page cannot see the frame either, so it would count as stuck and
                         // fail the login at its own timeout; tell it to stop that timer.
-                        view.evaluateJavascript("window.__poliswagNoteChallenge && window.__poliswagNoteChallenge()", null)
-                        reportChallenge(view)
+                        noteChallengeOnPage()
+                        reportChallenge(view, manual = false)
+                    }
+                }
+                // Log the main-frame request's UA / Client Hints once, to confirm the page
+                // and the wire agree with what presentAsChrome configured.
+                if (request.isForMainFrame && !requestHeadersLogged && UrlUtils.isLoginHost(request.url?.toString())) {
+                    val headers = request.requestHeaders.orEmpty()
+                    val picked = headers.entries
+                        .filter { entry ->
+                            val name = entry.key.lowercase()
+                            name == "user-agent" || name == "accept-language" || name == "accept" ||
+                                name.startsWith("sec-ch-ua") || name.startsWith("sec-fetch-") ||
+                                name == "upgrade-insecure-requests"
+                        }
+                        .associate { it.key.lowercase() to it.value }
+                    if (picked.isNotEmpty()) {
+                        requestHeadersLogged = true
+                        mainHandler.post {
+                            mainFrameHeaders = picked
+                            onLog("job ${Protocol.shortId(job.id)} — main frame headers: $picked")
+                        }
                     }
                 }
                 return null
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                fallbackInjected = false
                 val code = UrlUtils.extractLoginCodeFromRedirectUrl(url)
                 if (code != null) {
                     view.stopLoading()
@@ -270,7 +382,8 @@ class WebViewJobRunner(
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (!useDocumentStart && !finished && UrlUtils.validateJobUrl(url).ok) {
+                if (!useDocumentStart && !finished && !fallbackInjected && UrlUtils.validateJobUrl(url).ok) {
+                    fallbackInjected = true
                     view.evaluateJavascript(combinedScript, null)
                 }
             }
@@ -307,29 +420,36 @@ class WebViewJobRunner(
                     Protocol.STATUS_ERROR,
                     null,
                     "page load error (${error.errorCode}: ${error.description})",
-                    routeFailed = true
+                    routeFailed = UrlUtils.isRouteFailureError(error.errorCode)
                 )
             }
 
             override fun onReceivedHttpError(
                 view: WebView,
                 request: WebResourceRequest,
-                errorResponse: android.webkit.WebResourceResponse
+                errorResponse: WebResourceResponse
             ) {
-                // A main-frame 403/429/503 is the bot check refusing this route. End the
-                // login at once: the page would only submit again and hurt the IP more.
+                // A main-frame 403/429/503 from the login site is the bot check refusing
+                // this route. End the login at once: the page would only submit again and
+                // hurt the IP more. Errors on other hosts say nothing about this route.
                 if (finished || !request.isForMainFrame) return
+                if (!UrlUtils.isLoginHost(request.url?.toString())) return
                 val code = errorResponse.statusCode
                 if (code == 403 || code == 429 || code == 503) {
                     // The refusal's headers say who wrote it: Imperva sets x-iinfo/x-cdn, the origin does not.
                     val picked = errorResponse.responseHeaders.orEmpty()
                         .filterKeys { it.lowercase() in setOf("content-type", "content-length", "x-cdn", "x-iinfo", "server") }
                     WorkerState.log("job ${Protocol.shortId(job.id)} — HTTP $code on ${request.method} ${request.url.path} headers: $picked")
+                    val reason = Protocol.blockReason(code, errorResponse.responseHeaders.orEmpty())
+                    // A 403 from the PTC login itself (bad account/credentials) is not a
+                    // route failure: resting the phone's only connection would block
+                    // the next valid account. Edge blocks, 429 and 503 still rest it.
+                    val routeFailed = !(code == 403 && reason.startsWith("refused by the PTC login"))
                     finishWithResult(
                         Protocol.STATUS_ERROR,
                         null,
-                        Protocol.blockReason(code, errorResponse.responseHeaders.orEmpty()),
-                        routeFailed = true
+                        reason,
+                        routeFailed = routeFailed
                     )
                 }
             }
@@ -343,7 +463,7 @@ class WebViewJobRunner(
             }
         }
 
-        mainHandler.postDelayed(timeoutRunnable, LOCAL_TIMEOUT_MS)
+        mainHandler.postDelayed(timeoutRunnable, localTimeoutMs)
 
         // Every login starts with a clean profile: no cookie, web storage, cache,
         // history or form data may survive from the previous login, or the next
@@ -356,6 +476,9 @@ class WebViewJobRunner(
         try {
             wv.clearHistory()
             wv.clearFormData()
+            val db = WebViewDatabase.getInstance(appContext)
+            db.clearFormData()
+            db.clearHttpAuthUsernamePassword()
         } catch (_: Exception) {
         }
         WebStorage.getInstance().deleteAllData()
@@ -363,7 +486,7 @@ class WebViewJobRunner(
         cookieManager.removeAllCookies {
             if (reuseImpervaCookies) {
                 val kept = ImpervaCookies.take(Proxies.routeOf(proxy))
-                for (pair in kept) cookieManager.setCookie(ImpervaCookies.URL, "$pair; Path=/; Secure")
+                for (pair in kept) cookieManager.setCookie(ImpervaCookies.URL, ImpervaCookies.setCookieHeader(pair))
                 if (kept.isNotEmpty()) onLog("job ${Protocol.shortId(job.id)} — reusing ${kept.size} Imperva cookies for this route")
             }
             cookieManager.flush()
@@ -385,13 +508,21 @@ class WebViewJobRunner(
             next() // only reached with no proxy configured
             return
         }
-        val controller = ProxyController.getInstance()
-        val onMain = java.util.concurrent.Executor { mainHandler.post(it) }
-        if (proxy == null) {
-            controller.clearProxyOverride(onMain, next)
-        } else {
-            val config = ProxyConfig.Builder().addProxyRule(proxy.rule).build()
-            controller.setProxyOverride(config, onMain, next)
+        try {
+            val controller = ProxyController.getInstance()
+            val onMain = java.util.concurrent.Executor { mainHandler.post(it) }
+            if (proxy == null) {
+                controller.clearProxyOverride(onMain, next)
+            } else {
+                val config = ProxyConfig.Builder().addProxyRule(proxy.rule).build()
+                controller.setProxyOverride(config, onMain, next)
+            }
+        } catch (e: Exception) {
+            finishWithResult(
+                Protocol.STATUS_ERROR, null,
+                "could not apply proxy: ${e.message ?: e.javaClass.simpleName}",
+                routeFailed = true
+            )
         }
     }
 
@@ -455,41 +586,473 @@ class WebViewJobRunner(
     /**
      * The User-Agent text above already reads as Chrome. The browser also sends a brand
      * list (Sec-CH-UA, navigator.userAgentData) that still says "Android WebView";
-     * rename that entry too so both agree. Versions and platform stay the real ones.
+     * rebuild it as Chrome's brand list (Google Chrome, Chromium, GREASE) with matching
+     * full version and device metadata. Versions and platform stay the real ones.
      */
-    private fun presentAsChrome(settings: android.webkit.WebSettings) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return
-        try {
+    private fun presentAsChrome(settings: android.webkit.WebSettings): String {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return "Android WebView (cannot change)"
+        return try {
             val current = WebSettingsCompat.getUserAgentMetadata(settings)
-            val brands = current.brandVersionList.map { brand ->
-                if (brand.brand != "Android WebView") return@map brand
-                UserAgentMetadata.BrandVersion.Builder()
-                    .setBrand("Google Chrome")
-                    .setMajorVersion(brand.majorVersion)
-                    .setFullVersion(brand.fullVersion)
-                    .build()
-            }
-            WebSettingsCompat.setUserAgentMetadata(
-                settings,
-                UserAgentMetadata.Builder(current).setBrandVersionList(brands).build()
+            val source = current.brandVersionList.firstOrNull { it.brand == "Android WebView" }
+                ?: current.brandVersionList.firstOrNull { it.brand == "Google Chrome" }
+                ?: current.brandVersionList.firstOrNull()
+            val major = source?.majorVersion?.takeIf { it.isNotEmpty() }
+                ?: current.fullVersion.orEmpty().substringBefore('.').ifEmpty { "0" }
+            val full = source?.fullVersion?.takeIf { it.isNotEmpty() }
+                ?: current.fullVersion.orEmpty().ifEmpty { "$major.0.0.0" }
+            val majorInt = major.toIntOrNull() ?: 120
+            // Chromium's exact UA-CH brand generation and stable permutation
+            // (components/embedder_support/user_agent_utils.cc).
+            val greaseChars = listOf(" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_")
+            val greaseBrand = "Not${greaseChars[majorInt % greaseChars.size]}A${greaseChars[(majorInt + 1) % greaseChars.size]}Brand"
+            val greaseVersion = listOf("8", "99", "24")[majorInt % 3]
+            val grease = UserAgentMetadata.BrandVersion.Builder()
+                .setBrand(greaseBrand).setMajorVersion(greaseVersion)
+                .setFullVersion("$greaseVersion.0.0.0").build()
+            val chromeBrand = UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Google Chrome").setMajorVersion(major).setFullVersion(full).build()
+            val chromiumBrand = UserAgentMetadata.BrandVersion.Builder()
+                .setBrand("Chromium").setMajorVersion(major).setFullVersion(full).build()
+            val inputBrands = listOf(grease, chromiumBrand, chromeBrand)
+            val orders = listOf(
+                listOf(0, 1, 2), listOf(0, 2, 1), listOf(1, 0, 2),
+                listOf(1, 2, 0), listOf(2, 0, 1), listOf(2, 1, 0)
             )
+            val order = orders[majorInt % orders.size]
+            val brands: List<UserAgentMetadata.BrandVersion> = List(3) { inputBrands[0] }.toMutableList().also { shuffled ->
+                for (i in inputBrands.indices) shuffled[order[i]] = inputBrands[i]
+            }
+            val platform = current.platform?.takeIf { it.isNotEmpty() } ?: "Android"
+            val platformVersion = normalizePlatformVersion(
+                current.platformVersion?.takeIf { it.isNotEmpty() } ?: Build.VERSION.RELEASE
+            )
+            val model = current.model?.takeIf { it.isNotEmpty() } ?: Build.MODEL
+            val updated = UserAgentMetadata.Builder(current)
+                .setBrandVersionList(brands)
+                .setFullVersion(full)
+                .setPlatform(platform)
+                .setPlatformVersion(platformVersion)
+                .setModel(model)
+                .setMobile(true)
+                .build()
+            WebSettingsCompat.setUserAgentMetadata(settings, updated)
+            configuredMetadata = updated
+            val uaVersion = Regex("Chrome/([0-9.]+)").find(settings.userAgentString)?.groupValues?.getOrNull(1)
+            if (!uaVersion.isNullOrEmpty()) {
+                val uaMajor = uaVersion.substringBefore('.')
+                val fullMajor = full.substringBefore('.')
+                if (uaMajor.isNotEmpty() && fullMajor.isNotEmpty() && uaMajor != fullMajor) {
+                    onLog("job ${Protocol.shortId(job.id)} — warning: UA Chrome/$uaVersion differs from Client Hints Chrome/$full")
+                }
+            }
+            "Google Chrome $major ($greaseBrand $greaseVersion)"
         } catch (_: Exception) {
             // Keep the WebView's own values rather than fail the job.
+            "Android WebView (change failed)"
+        }
+    }
+
+    private fun normalizePlatformVersion(raw: String): String {
+        val parts = raw.split('.').mapNotNull { it.toIntOrNull() }.toMutableList()
+        while (parts.size < 3) parts.add(0)
+        return parts.take(3).joinToString(".")
+    }
+
+    private fun handleFingerprint(msg: JSONObject) {
+        if (fingerprintLogged) return
+        fingerprintLogged = true
+        val brands = mutableListOf<String>()
+        msg.optJSONArray("brands")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { brands.add(it) }
+        }
+        val leaked = mutableListOf<String>()
+        msg.optJSONArray("leaked")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { leaked.add(it) }
+        }
+        val ua = msg.optString("ua", "")
+        val platform = msg.optString("platform", "").ifEmpty { configuredMetadata?.platform.orEmpty() }
+        val model = msg.optString("model", "").ifEmpty { configuredMetadata?.model.orEmpty() }
+        val languages = mutableListOf<String>()
+        msg.optJSONArray("languages")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { languages.add(it) }
+        }
+        val hasChrome = msg.optBoolean("hasChrome", true)
+        val fullBrands = mutableListOf<String>()
+        msg.optJSONArray("fullBrands")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { fullBrands.add(it) }
+        }
+        val warnings = BrowserAudit.warnings(
+            userAgent = ua,
+            brands = brands,
+            webdriver = msg.optBoolean("webdriver", false),
+            bridgeHidden = msg.optBoolean("bridgeHidden", false),
+            platform = platform,
+            model = model,
+            manual = manualLogin
+        ).toMutableList()
+        warnings.addAll(BrowserAudit.deviceWarnings(
+            hasChrome = hasChrome,
+            languages = languages,
+            maxTouchPoints = msg.optInt("maxTouchPoints", 0),
+            hardwareConcurrency = msg.optInt("hardwareConcurrency", 0)
+        ))
+        val mobile = if (msg.has("mobile") && !msg.isNull("mobile")) msg.optBoolean("mobile") else null
+        warnings.addAll(BrowserAudit.headerWarnings(
+            headers = mainFrameHeaders,
+            userAgent = ua,
+            brands = brands,
+            mobile = mobile,
+            platform = msg.optString("platform", "").ifEmpty { platform }
+        ))
+        val webgl = msg.optJSONObject("webgl")
+        val pointerCoarse = if (msg.has("pointerCoarse") && !msg.isNull("pointerCoarse")) {
+            msg.optBoolean("pointerCoarse")
+        } else null
+        warnings.addAll(BrowserAudit.extraSignalWarnings(
+            fullBrands = fullBrands,
+            architecture = msg.optString("architecture", ""),
+            bitness = msg.optString("bitness", ""),
+            maxTouchPoints = msg.optInt("maxTouchPoints", 0),
+            pointerCoarse = pointerCoarse,
+            webglRenderer = webgl?.optString("renderer", "")
+        ))
+        if (leaked.isNotEmpty()) warnings.add("automation globals visible: ${leaked.joinToString(",")}")
+        val mobileFlag = if (msg.has("mobile") && !msg.isNull("mobile")) msg.optBoolean("mobile") else null
+        if (mobileFlag == false) warnings.add("navigator.userAgentData.mobile is false on Android Chrome")
+        val uaFull = msg.optString("uaFullVersion", "")
+        val configuredFull = configuredMetadata?.fullVersion.orEmpty()
+        if (uaFull.isNotEmpty() && configuredFull.isNotEmpty() && uaFull != configuredFull) {
+            warnings.add("UA-CH uaFullVersion differs from configured Chrome version")
+        }
+        val jsPlatformVersion = msg.optString("platformVersion", "")
+        val configuredPlatformVersion = configuredMetadata?.platformVersion.orEmpty()
+        if (jsPlatformVersion.isNotEmpty() && configuredPlatformVersion.isNotEmpty() &&
+            jsPlatformVersion != configuredPlatformVersion) {
+            warnings.add("UA-CH platformVersion differs from configured Client Hints")
+        }
+        val configuredModel = configuredMetadata?.model.orEmpty()
+        if (model.isNotEmpty() && configuredModel.isNotEmpty() && model != configuredModel) {
+            warnings.add("UA-CH model differs from configured Client Hints")
+        }
+        val inner = msg.optJSONObject("inner")
+        val outer = msg.optJSONObject("outer")
+        if (inner != null && outer != null) {
+            if (outer.optInt("w") <= 0 || outer.optInt("h") <= 0 ||
+                outer.optInt("w") < inner.optInt("w") || outer.optInt("h") < inner.optInt("h")) {
+                warnings.add("window outer size is smaller than the viewport")
+            }
+        }
+        val chromeKeys = mutableListOf<String>()
+        msg.optJSONArray("chromeKeys")?.let { arr ->
+            for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotEmpty() }?.let { chromeKeys.add(it) }
+        }
+        if (hasChrome && chromeKeys.isNotEmpty() &&
+            (chromeKeys.none { it == "csi" } || chromeKeys.none { it == "loadTimes" })) {
+            warnings.add("window.chrome is missing csi/loadTimes")
+        }
+        val visibility = msg.optString("visibility", "")
+        if (visibility.isNotEmpty() && visibility != "visible") warnings.add("page visibility is $visibility")
+        if (msg.has("focused") && !msg.optBoolean("focused", true)) {
+            warnings.add("document.hasFocus=false (the overlay window is not focused)")
+        }
+        onLog(
+            "job ${Protocol.shortId(job.id)} — browser check: "
+                + if (warnings.isEmpty()) "OK" else warnings.joinToString("; ")
+        )
+        val timezone = msg.optString("timezone", "")
+        val screen = msg.optJSONObject("screen")
+        val signals = buildString {
+            if (timezone.isNotEmpty()) append("timezone=$timezone, ")
+            if (languages.isNotEmpty()) append("langs=${languages.joinToString(",")}, ")
+            if (screen != null) {
+                append("screen=${screen.optInt("w")}x${screen.optInt("h")}@${screen.optDouble("dpr", 1.0)}, ")
+            }
+            append("touch=${msg.optInt("maxTouchPoints", 0)}, ")
+            append("cores=${msg.optInt("hardwareConcurrency", 0)}, ")
+            append("plugins=${msg.optInt("plugins", 0)}")
+            if (msg.has("pointerCoarse") && !msg.isNull("pointerCoarse")) {
+                append(", coarse=${msg.optBoolean("pointerCoarse")}")
+            }
+            val orientation = msg.optString("orientation", "")
+            if (orientation.isNotEmpty()) append(", orientation=$orientation")
+            val renderer = webgl?.optString("renderer", "").orEmpty()
+            if (renderer.isNotEmpty()) append(", webgl=${renderer.take(60)}")
+        }
+        if (signals.isNotEmpty()) {
+            onLog("job ${Protocol.shortId(job.id)} — device signals: $signals")
+        }
+    }
+
+    private fun replyNative(reply: JavaScriptReplyProxy?, id: String, ok: Boolean) {
+        if (reply == null || id.isEmpty()) return
+        try {
+            reply.postMessage(
+                JSONObject()
+                    .put("type", "native-reply")
+                    .put("id", id)
+                    .put("ok", ok)
+                    .toString()
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun sendNoteChallenge(reply: JavaScriptReplyProxy) {
+        try {
+            reply.postMessage(JSONObject().put("type", "note-challenge").toString())
+        } catch (_: Exception) {
+            pendingNoteChallenge = true
+        }
+    }
+
+    private fun noteChallengeOnPage() {
+        val reply = lastReplyProxy
+        if (reply == null) {
+            pendingNoteChallenge = true
+            return
+        }
+        sendNoteChallenge(reply)
+    }
+
+    private fun handleNativeRequest(wv: WebView, msg: JSONObject, reply: JavaScriptReplyProxy) {
+        val id = msg.optString("id", "")
+        val op = msg.optString("op", "")
+        mainHandler.post {
+            if (finished || webView !== wv) {
+                replyNative(reply, id, false)
+                return@post
+            }
+            when (op) {
+                "tap" -> dispatchTapAsync(wv, msg.optDouble("x", 0.0).toFloat(), msg.optDouble("y", 0.0).toFloat(), reply, id)
+                "type" -> {
+                    typeText(wv, msg.optString("text", ""))
+                    replyNative(reply, id, true)
+                }
+                "backspace" -> {
+                    backspace(wv)
+                    replyNative(reply, id, true)
+                }
+                "scroll" -> dispatchScrollAsync(
+                    wv,
+                    msg.optDouble("dx", 0.0).toFloat(),
+                    msg.optDouble("dy", 0.0).toFloat(),
+                    reply,
+                    id
+                )
+                else -> replyNative(reply, id, false)
+            }
+        }
+    }
+
+    private fun touchEvent(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+        x: Float,
+        y: Float,
+        pressure: Float
+    ): MotionEvent? {
+        return try {
+            val density = appContext.resources.displayMetrics.density
+            val first = random.nextFloat()
+            val major = (8f + first * 6f) * density
+            val props = arrayOf(MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            })
+            val coords = arrayOf(MotionEvent.PointerCoords().apply {
+                this.x = x
+                this.y = y
+                this.pressure = pressure
+                size = 1f
+                touchMajor = major
+                touchMinor = major
+                toolMajor = major
+                toolMinor = major
+                orientation = 0f
+            })
+            MotionEvent.obtain(
+                downTime, eventTime, action, 1, props, coords,
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
+            )
+        } catch (_: Exception) {
+            try {
+                MotionEvent.obtain(downTime, eventTime, action, x, y, 0)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun dispatchTouch(wv: WebView, event: MotionEvent?) {
+        if (event == null) return
+        try {
+            wv.dispatchTouchEvent(event)
+        } catch (_: Exception) {
+        } finally {
+            try { event.recycle() } catch (_: Exception) {}
+        }
+    }
+
+    private fun dispatchTapAsync(
+        wv: WebView,
+        cssX: Float,
+        cssY: Float,
+        reply: JavaScriptReplyProxy,
+        id: String
+    ) {
+        try {
+            // wv.scale is physical pixels per CSS pixel: it already holds the screen
+            // density, so multiplying by density again sent taps ~3x too far.
+            val scale = wv.scale
+            val x = cssX * scale
+            val y = cssY * scale
+            val downAt = SystemClock.uptimeMillis()
+            val down = touchEvent(downAt, downAt, MotionEvent.ACTION_DOWN, x, y, 0.85f + random.nextFloat() * 0.15f)
+            if (down == null) {
+                replyNative(reply, id, false)
+                return
+            }
+            wv.dispatchTouchEvent(down)
+            down.recycle()
+            val holdMs = 45L + random.nextInt(85)
+            val midX = x + (random.nextFloat() - 0.5f) * 2.4f
+            val midY = y + (random.nextFloat() - 0.5f) * 2.4f
+            mainHandler.postDelayed({
+                if (finished || webView !== wv) return@postDelayed
+                val moveAt = SystemClock.uptimeMillis()
+                val moveEvent = touchEvent(downAt, moveAt, MotionEvent.ACTION_MOVE, midX, midY, 0.75f)
+                dispatchTouch(wv, moveEvent)
+            }, (holdMs / 2).coerceAtLeast(10L))
+            mainHandler.postDelayed({
+                if (finished || webView !== wv) {
+                    replyNative(reply, id, false)
+                    return@postDelayed
+                }
+                val upAt = SystemClock.uptimeMillis()
+                val jitterX = (random.nextFloat() - 0.5f) * 1.6f
+                val jitterY = (random.nextFloat() - 0.5f) * 1.6f
+                val up = touchEvent(downAt, upAt, MotionEvent.ACTION_UP, x + jitterX, y + jitterY, 0f)
+                dispatchTouch(wv, up)
+                replyNative(reply, id, true)
+            }, holdMs)
+        } catch (_: Exception) {
+            replyNative(reply, id, false)
+        }
+    }
+
+    private fun dispatchScrollAsync(
+        wv: WebView,
+        dx: Float,
+        dy: Float,
+        reply: JavaScriptReplyProxy,
+        id: String
+    ) {
+        if (dx == 0f && dy == 0f) {
+            replyNative(reply, id, true)
+            return
+        }
+        try {
+            val scale = wv.scale
+            val width = (wv.width.takeIf { it > 0 } ?: pageWidth).toFloat()
+            val height = (wv.height.takeIf { it > 0 } ?: pageHeight).toFloat()
+            val travelX = (dx * scale).coerceIn(-width * 0.6f, width * 0.6f)
+            val travelY = (dy * scale).coerceIn(-height * 0.6f, height * 0.6f)
+            val startX = width * 0.5f
+            val startY = if (dy > 0) height * 0.72f else height * 0.28f
+            val endX = (startX - travelX).coerceIn(width * 0.15f, width * 0.85f)
+            val endY = (startY - travelY).coerceIn(height * 0.15f, height * 0.85f)
+            val downAt = SystemClock.uptimeMillis()
+            val down = touchEvent(downAt, downAt, MotionEvent.ACTION_DOWN, startX, startY, 0.8f)
+            if (down == null) {
+                replyNative(reply, id, false)
+                return
+            }
+            wv.dispatchTouchEvent(down)
+            down.recycle()
+            val steps = 5
+            for (i in 1..steps) {
+                mainHandler.postDelayed({
+                    if (finished || webView !== wv) {
+                        replyNative(reply, id, false)
+                        return@postDelayed
+                    }
+                    val t = i.toFloat() / steps
+                    val x = startX + (endX - startX) * t
+                    val y = startY + (endY - startY) * t
+                    val action = if (i == steps) MotionEvent.ACTION_UP else MotionEvent.ACTION_MOVE
+                    val pressure = if (i == steps) 0f else 0.55f
+                    val at = SystemClock.uptimeMillis()
+                    val ev = touchEvent(downAt, at, action, x, y, pressure)
+                    dispatchTouch(wv, ev)
+                    if (i == steps) replyNative(reply, id, true)
+                }, i * 28L + random.nextInt(14))
+            }
+        } catch (_: Exception) {
+            replyNative(reply, id, false)
+        }
+    }
+
+    private fun typeText(wv: WebView, text: String) {
+        try {
+            if (!wv.hasFocus()) wv.requestFocus()
+            // Type as a keyboard app does, through the input connection: the page
+            // then sees phone typing (keyCode 229), not a hardware keyboard.
+            if (imeConnection(wv)?.commitText(text, 1) == true) return
+            // Fallback: one down/up pair per char from the virtual keyboard map. The
+            // page script checks that the char arrived and types it itself if not.
+            val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
+            if (events != null) {
+                for (e in events) wv.dispatchKeyEvent(e)
+            } else {
+                wv.dispatchKeyEvent(KeyEvent(SystemClock.uptimeMillis(), text, 0, 0))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun backspace(wv: WebView) {
+        try {
+            if (imeConnection(wv)?.deleteSurroundingText(1, 0) != true) {
+                dispatchKey(wv, KeyEvent.KEYCODE_DEL)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun imeConnection(wv: WebView): InputConnection? =
+        try { wv.onCreateInputConnection(EditorInfo()) } catch (_: Exception) { null }
+
+    private fun dispatchKey(wv: WebView, keyCode: Int) {
+        try {
+            val now = SystemClock.uptimeMillis()
+            wv.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            mainHandler.postDelayed({
+                if (finished || webView !== wv) return@postDelayed
+                val upAt = SystemClock.uptimeMillis()
+                try {
+                    wv.dispatchKeyEvent(KeyEvent(now, upAt, KeyEvent.ACTION_UP, keyCode, 0))
+                } catch (_: Exception) {
+                }
+            }, 25L + random.nextInt(40))
+        } catch (_: Exception) {
         }
     }
 
     /**
      * Hands the page to a person, once. Called when the page script recognises a bot check,
      * and when the WebView sees hCaptcha load: hCaptcha renders inside Imperva's own iframe,
-     * so the page script cannot recognise it and the person would never be asked.
+     * so the page script cannot recognise it and the person would never be asked. Manual
+     * login uses the same screen without being counted as a captcha.
      */
-    private fun reportChallenge(wv: WebView) {
+    private fun reportChallenge(wv: WebView, manual: Boolean = false) {
         if (challengeReported || finished) return
         challengeReported = true
         val session = ChallengeSession(
             jobId = job.id,
             username = job.username,
             webView = wv,
+            manual = manual,
             onAttachContext = { activityCtx ->
                 contextWrapper.baseContext = activityCtx
             },
@@ -517,7 +1080,12 @@ class WebViewJobRunner(
                 )
             }
             cleanupWebView()
-            onResult(JobResult(job.id, status, loginCode, reason, finalState, memoryMb, routeFailed))
+            onResult(
+                JobResult(
+                    job.id, status, loginCode, reason, finalState, memoryMb, routeFailed, engineLabel,
+                    challenged = challengeReported && !manualLogin
+                )
+            )
         }
     }
 
@@ -530,6 +1098,9 @@ class WebViewJobRunner(
 
     private fun cleanupWebView() {
         mainHandler.removeCallbacks(timeoutRunnable)
+        mainHandler.removeCallbacks(noCaptchaRunnable)
+        lastReplyProxy = null
+        pendingNoteChallenge = false
         WorkerState.clearChallengeSession(job.id)
         val wv = webView
         webView = null
@@ -548,78 +1119,15 @@ class WebViewJobRunner(
         removeOverlayHost()
     }
 
-    /**
-     * The page script's handle on real input (window.poliswagNativeInput). Coordinates
-     * arrive in CSS pixels from getBoundingClientRect; the view wants physical pixels.
-     * Taps and text go through WebView.dispatchTouchEvent/dispatchKeyEvent, which the
-     * page receives as trusted events.
-     */
-    private inner class NativeInput(private val wv: WebView) {
-        @JavascriptInterface
-        fun tap(cssX: Float, cssY: Float) {
-            mainHandler.post { dispatchTap(wv, cssX, cssY) }
-        }
-
-        @JavascriptInterface
-        fun typeText(text: String) {
-            mainHandler.post {
-                if (!wv.hasFocus()) wv.requestFocus()
-                // Type as a keyboard app does, through the input connection: the page
-                // then sees phone typing (keyCode 229), not a hardware keyboard.
-                if (imeConnection(wv)?.commitText(text, 1) == true) return@post
-                // Fallback: one down/up pair per char from the virtual keyboard map. The
-                // page script checks that the char arrived and types it itself if not.
-                val events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray())
-                if (events != null) {
-                    for (e in events) wv.dispatchKeyEvent(e)
-                } else {
-                    wv.dispatchKeyEvent(KeyEvent(SystemClock.uptimeMillis(), text, 0, 0))
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun backspace() {
-            mainHandler.post {
-                if (imeConnection(wv)?.deleteSurroundingText(1, 0) != true) dispatchKey(wv, KeyEvent.KEYCODE_DEL)
-            }
-        }
-    }
-
-    private fun imeConnection(wv: WebView): InputConnection? =
-        try { wv.onCreateInputConnection(EditorInfo()) } catch (_: Exception) { null }
-
-    private fun dispatchTap(wv: WebView, cssX: Float, cssY: Float) {
-        try {
-            // wv.scale is physical pixels per CSS pixel: it already holds the screen
-            // density, so multiplying by density again sent taps ~3x too far.
-            val scale = wv.scale
-            val x = cssX * scale
-            val y = cssY * scale
-            val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-            wv.dispatchTouchEvent(down)
-            down.recycle()
-            val up = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, x, y, 0)
-            wv.dispatchTouchEvent(up)
-            up.recycle()
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun dispatchKey(wv: WebView, keyCode: Int) {
-        try {
-            val now = SystemClock.uptimeMillis()
-            wv.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-            wv.dispatchKeyEvent(KeyEvent(now, now + 30, KeyEvent.ACTION_UP, keyCode, 0))
-        } catch (_: Exception) {
-        }
-    }
-
     companion object {
         const val ALLOWED_ORIGIN = "https://access.pokemon.com"
-        private const val BRIDGE_NAME = "poliswagBridge"
-        // Dragonite gives up after 60 s; a few seconds more covers a lost cancel message.
-        private const val LOCAL_TIMEOUT_MS = 70_000L
+        private const val NO_CAPTCHA_WAIT_MS = 15_000L
+        private val secureRandom = SecureRandom()
+
+        private fun newBridgeName(): String {
+            val bytes = ByteArray(8)
+            secureRandom.nextBytes(bytes)
+            return "__pw_" + bytes.joinToString("") { "%02x".format(it) }
+        }
     }
 }

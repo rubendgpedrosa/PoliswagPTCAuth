@@ -79,7 +79,11 @@ open class ChallengeActivity : AppCompatActivity() {
     private fun attachSession(session: ChallengeSession) {
         detachWebView()
         attachedSession = session
-        headerText.text = "Solve PTC challenge for ${session.username}"
+        headerText.text = if (session.manual) {
+            "Sign in to PTC for ${session.username}"
+        } else {
+            "Solve PTC challenge for ${session.username}"
+        }
 
         val wv = session.webView
         (wv.parent as? ViewGroup)?.removeView(wv)

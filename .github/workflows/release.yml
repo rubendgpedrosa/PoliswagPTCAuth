@@ -96,6 +96,10 @@ jobs:
         run: node --test --test-force-exit test/*.js
         working-directory: extension
 
+      - name: Install extension build dependencies
+        run: npm ci --include=dev
+        working-directory: extension
+
       # Keep the extension's version in step with the release, or its "update
       # available" notice would compare against a stale number.
       - name: Set extension version from the tag
@@ -104,11 +108,14 @@ jobs:
           jq --arg v "${GITHUB_REF_NAME#v}" '.version = $v' extension/manifest.json > manifest.tmp
           mv manifest.tmp extension/manifest.json
 
+      - name: Build minified extension
+        run: npm run build:release
+        working-directory: extension
+
       - name: Package extension
         run: |
           mkdir -p dist
-          zip -r dist/poliswag-passport-extension.zip extension \
-            -x 'extension/test/*'
+          (cd dist && zip -r poliswag-passport-extension.zip extension)
 
       - name: Upload extension artifact
         uses: actions/upload-artifact@v7
@@ -167,6 +174,15 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Install extension minifier
+        run: npm ci --include=dev
+        working-directory: extension
+
       - name: Build APK
         working-directory: android
         env:
@@ -174,6 +190,7 @@ jobs:
           POLISWAG_KEYSTORE_PASSWORD: ${{ secrets.POLISWAG_KEYSTORE_PASSWORD }}
           POLISWAG_KEY_ALIAS: ${{ secrets.POLISWAG_KEY_ALIAS }}
           POLISWAG_KEY_PASSWORD: ${{ secrets.POLISWAG_KEY_PASSWORD }}
+          POLISWAG_CERT_SHA256: ${{ secrets.POLISWAG_CERT_SHA256 }}
         # With all four keystore secrets set, ship a signed release build. Without them,
         # ship the debug build: it installs, but every CI run signs it with a new
         # debug key, so updating needs an uninstall first.

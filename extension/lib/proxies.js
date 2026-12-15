@@ -13,6 +13,41 @@
   // line can hold a password.
   function parseLine(raw) {
     let rest = String(raw).trim();
+    let timezone = '';
+    let locale = '';
+    const tokens = rest.split(/\s+/);
+    const annotations = [];
+    while (tokens.length > 1 && /^(tz|lang)=/i.test(tokens[tokens.length - 1])) {
+      annotations.unshift(tokens.pop());
+    }
+    const rotatingPrefix = tokens.length === 2 && /^rotating$/i.test(tokens[0]);
+    if (tokens.length !== 1 && !rotatingPrefix) {
+      throw new Error('unexpected text after proxy');
+    }
+    rest = tokens.join(' ');
+    if (annotations.length > 0) {
+      for (const token of annotations) {
+        const eq = token.indexOf('=');
+        const key = token.slice(0, eq).toLowerCase();
+        const value = token.slice(eq + 1);
+        if (key === 'tz') {
+          if (!/^[A-Za-z0-9_+\-]+(?:\/[A-Za-z0-9_+\-]+)*$/.test(value)) {
+            throw new Error('bad timezone');
+          }
+          try {
+            if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+              new Intl.DateTimeFormat('en-US', { timeZone: value });
+            }
+          } catch {
+            throw new Error('unknown timezone');
+          }
+          timezone = value;
+        } else {
+          if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(value)) throw new Error('bad locale');
+          locale = value;
+        }
+      }
+    }
     const rotating = ROTATING.test(rest);
     if (rotating) rest = rest.replace(ROTATING, '');
     let scheme = 'http';
@@ -66,6 +101,8 @@
     }
     const proxy = { scheme, host, port, username, password };
     if (rotating) proxy.rotating = true;
+    if (timezone) proxy.timezone = timezone;
+    if (locale) proxy.locale = locale;
     return proxy;
   }
 
@@ -102,6 +139,12 @@
     return `proxy ${proxy.scheme} ${hostPort(proxy)}${proxy.rotating ? ' (rotating)' : ''}`;
   }
 
+  // Stable route key for per-route state (cookies, cooldowns): no credentials.
+  function routeOf(proxy) {
+    if (!proxy) return 'direct';
+    return `${proxy.scheme}://${hostPort(proxy)}`;
+  }
+
   // Chrome: a PAC script that sends only the PTC login site through the proxy, so the
   // rest of the browser keeps its own connection.
   function pacScript(proxy) {
@@ -122,7 +165,7 @@
     return info;
   }
 
-  const api = { parseLine, parseList, label, pacScript, firefoxProxyInfo };
+  const api = { parseLine, parseList, label, routeOf, pacScript, firefoxProxyInfo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.proxies = api;
 })(typeof self !== 'undefined' ? self : globalThis);
