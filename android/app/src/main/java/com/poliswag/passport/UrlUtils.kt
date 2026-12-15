@@ -52,6 +52,24 @@ object UrlUtils {
         return uri.path?.contains("hcaptcha.html") == true
     }
 
+    /** True when the URL's host is the PTC login site. */
+    fun isLoginHost(rawUrl: String?): Boolean {
+        val uri = try {
+            URI(rawUrl ?: return false)
+        } catch (_: Exception) {
+            return false
+        }
+        return uri.host.equals(ALLOWED_HOST, ignoreCase = true)
+    }
+
+    /**
+     * Main-frame WebView load errors that mean the proxy/connection could not carry
+     * the page (and so the route should rest), versus errors about the URL or
+     * unsupported content that say nothing about the route.
+     */
+    fun isRouteFailureError(errorCode: Int): Boolean =
+        errorCode in setOf(-2, -4, -5, -6, -7, -8, -11, -15) // lookup, auth, proxy auth, connect, io, timeout, ssl, rate limit
+
     /**
      * Extracts and percent-decodes an OAuth login code from a redirect URL.
      * Matches `pokemongo://...,code=<code>` deep links and any URL NOT on
@@ -108,12 +126,25 @@ object UrlUtils {
     }
 
     /**
-     * Strips `; wv` and `Version/4.0 ` markers from the default Android WebView User-Agent.
+     * Makes the default Android WebView User-Agent match Chrome's reduced UA:
+     * strips `; wv`, `Version/...` and `Build/...`, freezes the Android device token
+     * to `Linux; Android 10; K` for Chrome 110+ (as Chrome does), and hides the
+     * minor/build version (`Chrome/126.0.0.0`). High-entropy values stay in Client Hints.
      */
     fun sanitizeUserAgent(defaultUserAgent: String): String {
-        return defaultUserAgent
-            .replace("; wv", "")
-            .replace("Version/4.0 ", "")
+        var ua = defaultUserAgent
+            .replace(Regex(";\\s*wv\\b"), "")
+            .replace(Regex("Version/[0-9.]+\\s*"), "")
+            .replace(Regex(" Build/[^;)]+"), "")
+        val chromeMajor = Regex("Chrome/(\\d+)").find(ua)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        if (chromeMajor >= 110) {
+            ua = Regex("\\(Linux; Android [^)]+\\)").replace(ua, "(Linux; Android 10; K)")
+            ua = Regex("Chrome/\\d+\\.\\d+\\.\\d+\\.\\d+").replace(ua) { match ->
+                val major = match.value.substringAfter("Chrome/").substringBefore('.')
+                "Chrome/$major.0.0.0"
+            }
+        }
+        return ua
             .replace(Regex(" {2,}"), " ")
             .trim()
     }

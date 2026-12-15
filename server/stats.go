@@ -5,15 +5,18 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 )
 
 type Stats struct {
-	Total      int64 `json:"total"`
-	Success    int64 `json:"success"`
-	Failed     int64 `json:"failed"`
-	Challenges int64 `json:"challenges"`
-	Timeouts   int64 `json:"timeouts"`
+	Total      int64            `json:"total"`
+	Success    int64            `json:"success"`
+	Failed     int64            `json:"failed"`
+	Challenges int64            `json:"challenges"`
+	Timeouts   int64            `json:"timeouts"`
+	Outcomes   map[string]int64 `json:"outcomes,omitempty"`
+	Engines    map[string]int64 `json:"engines,omitempty"`
 }
 
 type StatsStore struct {
@@ -38,14 +41,34 @@ func NewStatsStore(path string) *StatsStore {
 func (s *StatsStore) Snapshot() Stats {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.stats
+	out := s.stats
+	if s.stats.Outcomes != nil {
+		out.Outcomes = make(map[string]int64, len(s.stats.Outcomes))
+		for k, v := range s.stats.Outcomes {
+			out.Outcomes[k] = v
+		}
+	}
+	if s.stats.Engines != nil {
+		out.Engines = make(map[string]int64, len(s.stats.Engines))
+		for k, v := range s.stats.Engines {
+			out.Engines[k] = v
+		}
+	}
+	return out
 }
 
 func (s *StatsStore) RecordStarted() {
 	s.update(func(st *Stats) { st.Total++ })
 }
 
-func (s *StatsStore) RecordResult(status string) {
+func (s *StatsStore) RecordResult(status string, category ...string) {
+	cat := ""
+	if len(category) > 0 {
+		cat = category[0]
+	}
+	if cat == "" {
+		cat = strings.ToLower(status)
+	}
 	s.update(func(st *Stats) {
 		if status == "SUCCESS" {
 			st.Success++
@@ -55,6 +78,26 @@ func (s *StatsStore) RecordResult(status string) {
 				st.Timeouts++
 			}
 		}
+		if st.Outcomes == nil {
+			st.Outcomes = make(map[string]int64)
+		}
+		st.Outcomes[cat]++
+	})
+}
+
+func (s *StatsStore) RecordEngine(engine string) {
+	engine = strings.TrimSpace(engine)
+	if engine == "" {
+		return
+	}
+	if len(engine) > 80 {
+		engine = engine[:80]
+	}
+	s.update(func(st *Stats) {
+		if st.Engines == nil {
+			st.Engines = make(map[string]int64)
+		}
+		st.Engines[engine]++
 	})
 }
 

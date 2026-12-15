@@ -30,6 +30,19 @@ You need:
 
 The debug APK is in `android/app/build/outputs/apk/debug/`.
 
+Release builds minify the extension JavaScript and the Android page scripts with
+esbuild, and the Android release build runs R8 obfuscation/shrinking. Install the
+extension build dependency first:
+
+```bash
+(cd extension && npm ci --include=dev)
+(cd extension && npm run build:release)   # writes dist/extension
+(cd android && ./gradlew assembleRelease)
+```
+
+The extension release zip contains the minified `dist/extension` output; the
+readable source in `extension/` is the source of truth for tests and reviews.
+
 The Android build copies `extension/lib/*.js` into the app. Thus the
 browser extension and the Android app run the same page logic and input
 simulation code.
@@ -41,6 +54,8 @@ Git ignores the generated files: the binary, `dist/`, local cert and key files, 
 
 1. Set `POLISWAG_KEYSTORE_FILE`, `POLISWAG_KEYSTORE_PASSWORD`,
    `POLISWAG_KEY_ALIAS` and `POLISWAG_KEY_PASSWORD`.
+   Optionally set `POLISWAG_CERT_SHA256` (SHA-256 of the signing certificate) to
+   make release builds refuse to run if the APK was re-signed with another key.
 2. In `android/`, run `./gradlew assembleRelease`.
 
 ## Change the maximum number of logins at the same time

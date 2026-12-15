@@ -199,7 +199,7 @@ class MainActivity : AppCompatActivity() {
         content.addView(actions)
 
         openChallengeButton = Button(this).apply {
-            text = "Open captcha to solve"
+            text = "Open PTC login"
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

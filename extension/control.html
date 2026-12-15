@@ -683,6 +683,14 @@
               </span>
               <input id="manualLogin" type="checkbox" />
             </label>
+            <label class="trusted-input">
+              <span class="row-text">
+                <strong>Reuse bot-check cookies</strong> — after a successful login, keep only
+                Imperva's bot-check cookies for that route and restore them on the next login
+                through the same proxy. PTC session cookies are never kept.
+              </span>
+              <input id="reuseImpervaCookies" type="checkbox" checked />
+            </label>
           </div>
         </section>
       </details>
@@ -731,6 +739,9 @@
     <script src="lib/helperUrl.js"></script>
     <script src="lib/version.js"></script>
     <script src="lib/proxies.js"></script>
+    <script src="lib/impervaCookies.js"></script>
+    <script src="lib/browserAudit.js"></script>
+    <script src="lib/fingerprint.js"></script>
     <script src="lib/settingsPanel.js"></script>
     <script src="control.js"></script>
   </body>

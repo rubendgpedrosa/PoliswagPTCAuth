@@ -69,4 +69,18 @@ class ProxiesTest {
         assertEquals("http://host:8080", Proxies.routeOf(p))
         assertFalse(Proxies.routeOf(p).contains("secret"))
     }
+
+    @Test
+    fun parsesOptionalTimezoneAndLocaleAnnotations() {
+        val p = Proxies.parseLine("user:pass@host:8080 TZ=Europe/London LANG=en-GB")
+        assertEquals(ProxyEntry("http", "host", 8080, "user", "pass", false, "Europe/London", "en-GB"), p)
+        val rotating = Proxies.parseLine("ROTATING host:7000 TZ=UTC LANG=pt-BR")
+        assertTrue(rotating.rotating)
+        assertEquals("UTC", rotating.timezone)
+        assertEquals("pt-BR", rotating.locale)
+        // Invalid annotations are rejected without echoing credentials.
+        val bad = Proxies.parseList("user:secret@host:8080 LANG=en_US")
+        assertEquals(1, bad.errors.size)
+        assertFalse(bad.errors.any { it.contains("secret") })
+    }
 }

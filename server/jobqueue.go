@@ -50,7 +50,7 @@ func (q *JobQueue) Add(payload JobPayload) (string, <-chan AuthResult) {
 	q.mu.Lock()
 	job := &queuedJob{payload: payload, result: result}
 	job.timer = time.AfterFunc(q.timeout, func() {
-		q.settleJob(id, AuthResult{Status: "TIMEOUT"})
+		q.settleJob(id, AuthResult{Status: "TIMEOUT", Category: "timeout"})
 	})
 	q.jobs[id] = job
 	q.waiting = append(q.waiting, id)
@@ -77,7 +77,7 @@ func (q *JobQueue) Take() *Job {
 			continue
 		}
 		job.timer = time.AfterFunc(q.timeout, func() {
-			q.settleJob(id, AuthResult{Status: "TIMEOUT"})
+			q.settleJob(id, AuthResult{Status: "TIMEOUT", Category: "timeout"})
 		})
 		return &Job{
 			ID:       id,

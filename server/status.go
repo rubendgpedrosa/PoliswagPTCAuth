@@ -5,6 +5,9 @@ import "net/http"
 type AuthResult struct {
 	Status    string `json:"status"`
 	LoginCode string `json:"login_code,omitempty"`
+	Category  string `json:"category,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Engine    string `json:"engine,omitempty"`
 }
 
 var statusCodes = map[string]int{

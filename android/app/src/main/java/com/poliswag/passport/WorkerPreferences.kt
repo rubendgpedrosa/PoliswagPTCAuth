@@ -47,9 +47,16 @@ class WorkerPreferences(context: Context) {
 
     /** Opt-in: reuse the Imperva cookies of a route after a good login (see ImpervaCookies). */
     var reuseImpervaCookies: Boolean
-        get() = prefs.getBoolean(KEY_REUSE_IMPERVA_COOKIES, false)
+        get() = prefs.getBoolean(KEY_REUSE_IMPERVA_COOKIES, true)
         set(value) {
             prefs.edit().putBoolean(KEY_REUSE_IMPERVA_COOKIES, value).apply()
+        }
+
+    /** Opt-in: leave the login form to a person, who types it on the challenge screen. */
+    var manualLogin: Boolean
+        get() = prefs.getBoolean(KEY_MANUAL_LOGIN, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_MANUAL_LOGIN, value).apply()
         }
 
     /** How many logins the user wants at once in total (see Parallel.slots for what is used). */
@@ -121,6 +128,7 @@ class WorkerPreferences(context: Context) {
         private const val KEY_PROXY_INDEX = "proxy_index"
         private const val KEY_PARALLEL = "parallel_logins"
         private const val KEY_REUSE_IMPERVA_COOKIES = "reuse_imperva_cookies"
+        private const val KEY_MANUAL_LOGIN = "manual_login"
         private const val KEY_PROXY_COOLDOWN = "proxy_cooldown_minutes"
         private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
         private const val KEY_LATEST_VERSION = "latest_version"

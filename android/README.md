@@ -69,11 +69,27 @@ go through the phone's own connection.
   the app that you use. The login page then operates like a page in a normal, open
   browser. This can decrease the number of bot checks. Without the permission, the
   app also works, but the page is fully hidden.
+- **Browser check.** When a job starts, the event log names the Android System
+  WebView version and whether the page looks like Chrome (User-Agent, Client Hints,
+  `navigator.webdriver`, visible automation names, page visibility). Warnings there
+  point to the cause of bot-check trouble. If the WebView is too old, the log says
+  to update **Android System WebView** from the Play Store.
+- **Hidden WebView markers.** The injected page script runs inside a private scope
+  so it adds no automation globals. The page bridge is randomly named and removed
+  from `window` after capture. Small compatibility patches cover missing
+  `window.chrome`, hidden/focused document state, and `navigator.webdriver`.
+  Failed jobs log a value-free page summary (title, visible text slice, field flags).
 - **A clean profile for every login.** Before each login, the app deletes the
   browser's cookies, saved site data, cache, history and form data. It also turns
   third-party cookies off, like a current Chrome does. One account can therefore
   not sign in as a different account. PTC's bot check always sees a first-time
   visitor. It does not see a device that logged in many accounts.
+- **Manual login.** Turn on **Manual login** in Settings to leave the login form to a
+  person. The app opens its login screen and notification; type the credentials
+  yourself. It is the most natural option for a route with frequent bot checks.
+- **Reuse bot-check cookies.** **Reuse bot-check cookies** is on by default in Settings: it
+  keep only Imperva's bot-check cookies for a route after a successful login and put
+  them back (HTTP-only, secure, same-site) on the next login through that route.
 - **Update notice.** When a newer version is available, a yellow line shows below
   the app's name. Tap the line to open the download page. The app does not do this
   check itself. The helper does the check one time each day and tells the app. The
@@ -86,6 +102,11 @@ go through the phone's own connection.
 - **The page shows an error in place of the login form** (often "Error 15"). PTC's
   bot check blocks the phone's connection. Put the phone on a different connection.
   Mobile data usually works. Or add proxies (see below).
+- **The event log shows "bot-check page with no captcha".** PTC showed its
+  "Pardon Our Interruption" page, but no captcha came. Nobody can solve this page.
+  Thus the app ends the login after 15 seconds and does not call you. A proxy that
+  changes its IP address on each request usually causes this. Use a proxy that keeps
+  one IP address for 10 minutes or more, or use `LOCAL`.
 - **Some logins are slower.** A login as a new visitor takes about 15 seconds,
   not the usual 5. Every login starts as a new visitor, because each one gets a
   clean profile.
@@ -95,7 +116,7 @@ go through the phone's own connection.
 Sometimes PTC shows a captcha or a different bot check. A person must solve it.
 
 1. The app shows a notification: **PTC challenge needs attention**.
-2. Tap the notification. You can also tap **Open captcha to solve** in the app.
+2. Tap the notification. You can also tap **Open PTC login** in the app.
 3. Solve the captcha on the screen.
 
 The screen closes automatically when the login is complete.
@@ -174,6 +195,9 @@ refuses a login, the proxy does not fail.
 - The event log shows when a proxy starts to rest and when it works again.
 - When all proxies rest, the app sends an error for new logins immediately.
   Dragonite then tries again later. The logins do not wait for a proxy.
+- A login that waits in the queue too long also expires locally, before the helper's
+  time limit turns it into a timeout.
+- Two challenges on the same route within 10 minutes rest that route for 2 minutes.
 - When the worker stops, the app forgets the rests.
 
 ### Memory

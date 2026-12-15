@@ -1,0 +1,12 @@
+{
+  "name": "poliswag-ptcauth-extension",
+  "private": true,
+  "scripts": {
+    "test": "node --test --test-force-exit test/*.js",
+    "build:release": "node build-release.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0",
+    "javascript-obfuscator": "5.12.0"
+  }
+}

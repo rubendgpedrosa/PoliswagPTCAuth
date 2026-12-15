@@ -20,6 +20,7 @@ data class ChallengeSession(
     val jobId: String,
     val username: String,
     val webView: WebView,
+    val manual: Boolean = false,
     val onAttachContext: (android.content.Context) -> Unit,
     val onDetachContext: () -> Unit
 )

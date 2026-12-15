@@ -72,6 +72,7 @@ open class SlotService : Service() {
             job = job,
             proxy = SlotMessages.proxyFrom(data),
             reuseImpervaCookies = SlotMessages.reuseCookiesFrom(data),
+            manualLogin = SlotMessages.manualFrom(data),
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 reply(SlotMessages.RESULT) { SlotMessages.putResult(this, result) }
@@ -79,7 +80,7 @@ open class SlotService : Service() {
             onChallenge = { _, session ->
                 // The captcha screen for this slot runs in this process and picks it up here.
                 WorkerState.setChallengeSession(session)
-                reply(SlotMessages.CHALLENGE) {}
+                reply(SlotMessages.CHALLENGE) { putBoolean(SlotMessages.KEY_MANUAL, session.manual) }
             },
             onStateChange = { _, state -> reply(SlotMessages.STATE) { putString(SlotMessages.KEY_STATE, state) } },
             onLog = { text -> reply(SlotMessages.LOG) { putString(SlotMessages.KEY_TEXT, text) } }
@@ -152,10 +153,16 @@ object SlotMessages {
     private const val KEY_MEMORY_MB = "memory_mb"
     private const val KEY_ROUTE_FAILED = "route_failed"
     private const val KEY_REUSE_COOKIES = "reuse_imperva_cookies"
+    const val KEY_MANUAL = "manual_login"
+    private const val KEY_ENGINE = "engine"
+    private const val KEY_TIMEOUT = "timeout_ms"
+    private const val KEY_CHALLENGED = "challenged"
 
-    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?, reuseCookies: Boolean) = Bundle().apply {
+    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?, reuseCookies: Boolean, manualLogin: Boolean) = Bundle().apply {
         putString(KEY_JOB_ID, job.id)
         putBoolean(KEY_REUSE_COOKIES, reuseCookies)
+        putBoolean(KEY_MANUAL, manualLogin)
+        putLong(KEY_TIMEOUT, job.timeoutMs)
         putString(KEY_USERNAME, job.username)
         putString(KEY_PASSWORD, job.password)
         putString(KEY_URL, job.url)
@@ -170,6 +177,7 @@ object SlotMessages {
     }
 
     fun reuseCookiesFrom(data: Bundle) = data.getBoolean(KEY_REUSE_COOKIES)
+    fun manualFrom(data: Bundle) = data.getBoolean(KEY_MANUAL)
 
     fun cancelBundle(jobId: String) = Bundle().apply { putString(KEY_JOB_ID, jobId) }
 
@@ -177,7 +185,8 @@ object SlotMessages {
         id = data.getString(KEY_JOB_ID) ?: "",
         username = data.getString(KEY_USERNAME) ?: "",
         password = data.getString(KEY_PASSWORD) ?: "",
-        url = data.getString(KEY_URL) ?: ""
+        url = data.getString(KEY_URL) ?: "",
+        timeoutMs = data.getLong(KEY_TIMEOUT, 70_000L).takeIf { it > 0 } ?: 70_000L
     )
 
     fun proxyFrom(data: Bundle): ProxyEntry? {
@@ -198,6 +207,8 @@ object SlotMessages {
         data.putString(KEY_LAST_STATE, result.lastState)
         data.putInt(KEY_MEMORY_MB, result.memoryMb)
         data.putBoolean(KEY_ROUTE_FAILED, result.routeFailed)
+        data.putString(KEY_ENGINE, result.engine)
+        data.putBoolean(KEY_CHALLENGED, result.challenged)
     }
 
     fun resultFrom(data: Bundle) = JobResult(
@@ -207,6 +218,8 @@ object SlotMessages {
         reason = data.getString(KEY_REASON),
         lastState = data.getString(KEY_LAST_STATE),
         memoryMb = data.getInt(KEY_MEMORY_MB),
-        routeFailed = data.getBoolean(KEY_ROUTE_FAILED)
+        routeFailed = data.getBoolean(KEY_ROUTE_FAILED),
+        engine = data.getString(KEY_ENGINE) ?: "",
+        challenged = data.getBoolean(KEY_CHALLENGED, false)
     )
 }

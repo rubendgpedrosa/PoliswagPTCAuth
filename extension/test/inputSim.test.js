@@ -23,7 +23,7 @@ function fakeEl(tag) {
     getAttribute(name) { return Object.prototype.hasOwnProperty.call(this.attrs, name) ? this.attrs[name] : null; },
     dispatchEvent(e) { this.events.push(e); return true; },
     click() { this.clicks += 1; this.events.push({ type: 'click' }); },
-    closest() { return this._form || null; },
+    closest(selector) { return selector === 'form' ? (this._form || null) : null; },
     getBoundingClientRect() { return { left: 100, top: 200, width: 50, height: 20 }; },
   };
 }
@@ -346,4 +346,66 @@ test('tap on the page path moves focus to the element, like a real mousedown', a
   const el = { ...fakeEl(), ownerDocument: doc, focus() { doc.activeElement = this; } };
   await sim.tap(el, desktop);
   assert.strictEqual(doc.activeElement, el);
+});
+
+test('tap refuses a point covered by another element', async () => {
+  const el = fakeEl('button');
+  const doc = {
+    activeElement: null,
+    elementFromPoint() { return { tagName: 'DIV' }; }, // a modal or sticky header
+  };
+  el.ownerDocument = doc;
+  const calls = [];
+  const native = { tap: (x, y) => { calls.push([x, y]); return { ok: true }; } };
+  assert.strictEqual(await sim.tap(el, { ...base, coarse: false, native }), false);
+  assert.strictEqual(calls.length, 0);
+});
+
+test('tap uses native scrolling when available and keeps the tap inside the viewport', async () => {
+  const el = fakeEl('button');
+  let top = 900;
+  el.getBoundingClientRect = () => ({ left: 100, top, bottom: top + 20, width: 50, height: 20 });
+  const calls = [];
+  const native = {
+    tap: (x, y) => { calls.push(['tap', x, y]); return { ok: true }; },
+    scroll: (dx, dy) => { calls.push(['scroll', dx, dy]); top -= dy; return { ok: true }; },
+  };
+  globalThis.innerHeight = 640;
+  try {
+    assert.strictEqual(await sim.tap(el, { ...base, coarse: false, native }), true);
+  } finally {
+    delete globalThis.innerHeight;
+  }
+  assert.strictEqual(calls[0][0], 'scroll');
+  assert.strictEqual(calls[1][0], 'tap');
+  assert.strictEqual(calls[1][2], 320);
+});
+
+test('typeInto makes typos rarer in a password field', async () => {
+  const random = () => 0.02; // below a typical default typo chance
+  const user = fakeEl();
+  user.type = 'text';
+  const password = fakeEl();
+  password.type = 'password';
+  const deps = { sleep: () => Promise.resolve(), random, typoChance: 0.05, pauseChance: 0, coarse: false };
+  await sim.typeInto(user, 'ab', deps);
+  await sim.typeInto(password, 'ab', deps);
+  const userBackspaces = user.events.filter((e) => e.type === 'keydown' && e.key === 'Backspace').length;
+  const passwordBackspaces = password.events.filter((e) => e.type === 'keydown' && e.key === 'Backspace').length;
+  assert.strictEqual(userBackspaces, 2); // 0.02 < 0.05
+  assert.strictEqual(passwordBackspaces, 0); // 0.02 > 0.0125
+});
+
+test('findPassword skips hidden decoy inputs and picks the visible field', () => {
+  const hidden = fakeEl();
+  hidden.attrs.style = 'display: none';
+  hidden.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 });
+  const visible = fakeEl();
+  visible.attrs.type = 'password';
+  const doc = {
+    querySelector: () => hidden,
+    querySelectorAll: () => [hidden, visible],
+  };
+  assert.strictEqual(sim.findPassword(doc), visible);
+  assert.strictEqual(sim.isElementVisible(hidden), false);
 });

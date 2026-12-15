@@ -40,4 +40,12 @@ class ImpervaCookiesTest {
         ImpervaCookies.record("a", success = true, cookieHeader = header, now = 0)
         assertTrue(ImpervaCookies.take("b", now = 1).isEmpty())
     }
+
+    @Test
+    fun setCookieHeader_setsHttpOnlySecureAttributes() {
+        assertEquals(
+            "reese84=r; Path=/; Secure; HttpOnly; SameSite=Lax",
+            ImpervaCookies.setCookieHeader("reese84=r")
+        )
+    }
 }

@@ -20,6 +20,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.util.concurrent.TimeUnit
 
 class WorkerService : Service(), SlotListener {
@@ -36,6 +38,7 @@ class WorkerService : Service(), SlotListener {
 
     private val pendingResults = ArrayDeque<String>()
     private val jobQueue = ArrayDeque<IncomingMessage.Job>()
+    private val queueTimers = HashMap<String, Runnable>()
 
     /** A login that is running now, and where. */
     private class ActiveJob(
@@ -54,6 +57,7 @@ class WorkerService : Service(), SlotListener {
 
     /** Routes resting after a failure, until this time (elapsedRealtime). */
     private val coolUntilByRoute = HashMap<String, Long>()
+    private val routeChallengeStrikes = HashMap<String, MutableList<Long>>()
 
     private val reconnectRunnable = Runnable { connectWebSocket() }
     private val releaseSlotsRunnable = Runnable {
@@ -87,8 +91,15 @@ class WorkerService : Service(), SlotListener {
         isStopping = false
         replaced = false
         backoffMs = INITIAL_BACKOFF_MS
+        if (!BuildConfig.DEBUG && !SigningCheck.check(this)) {
+            WorkerState.log("release signature check failed: this APK was modified or signed with another key")
+            WorkerState.updateConnection(ConnectionStatus.DISCONNECTED, "signature check failed", running = false)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         prefs.autoStart = true // start again after a reboot, until the user presses Stop
         prepareSlots()
+        logWebViewState()
         if (!android.provider.Settings.canDrawOverlays(this)) {
             WorkerState.log("tip: allow \"Display over other apps\" so login pages count as visible (fewer bot checks)")
         }
@@ -142,7 +153,7 @@ class WorkerService : Service(), SlotListener {
         val workerId = prefs.workerId
 
         val wsUrl = try {
-            Protocol.buildWebSocketUrl(helperUrl, workerId)
+            Protocol.buildWebSocketUrl(helperUrl, workerId, "android")
         } catch (e: Exception) {
             val msg = e.message ?: "invalid helper URL"
             WorkerState.log("cannot connect: $msg")
@@ -167,6 +178,10 @@ class WorkerService : Service(), SlotListener {
                     backoffMs = INITIAL_BACKOFF_MS
                     WorkerState.updateConnection(ConnectionStatus.CONNECTED, "", running = true)
                     WorkerState.log("connected to helper (${helperUrl.trim()})")
+                    try {
+                        webSocket.send(Protocol.serializeCapabilities(webViewEngineLabel(), prefs.manualLogin))
+                    } catch (_: Exception) {
+                    }
                     updateStatusNotification(currentNotificationSummary())
                     flushPendingResults()
                 }
@@ -296,6 +311,7 @@ class WorkerService : Service(), SlotListener {
         val memory = Parallel.memory(count, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
         if (memory.tooMuch) WorkerState.log("warning: ${memory.describe()}")
         coolUntilByRoute.clear()
+        routeChallengeStrikes.clear()
     }
 
     private fun enqueueJob(job: IncomingMessage.Job) {
@@ -306,11 +322,46 @@ class WorkerService : Service(), SlotListener {
             return
         }
         jobQueue.addLast(job)
+        armQueueTimer(job)
         pumpQueue()
         val position = jobQueue.indexOfFirst { it.id == job.id }
         if (position >= 0) {
             WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} queued (position ${position + 1})")
         }
+    }
+
+    /**
+     * A job that waits in the queue still counts against the helper's timeout.
+     * Expire it locally instead of starting a login that the helper already gave up on.
+     */
+    private fun armQueueTimer(job: IncomingMessage.Job) {
+        clearQueueTimer(job.id)
+        val wait = (job.timeoutMs - 1_500L).coerceIn(1_000L, 300_000L)
+        val runnable = Runnable {
+            queueTimers.remove(job.id)
+            val iterator = jobQueue.iterator()
+            while (iterator.hasNext()) {
+                val queued = iterator.next()
+                if (queued.id != job.id) continue
+                iterator.remove()
+                sendResultPayload(
+                    Protocol.serializeResult(
+                        job.id, Protocol.STATUS_ERROR,
+                        reason = "local queue timeout", category = "local_timeout"
+                    )
+                )
+                WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} -> ERROR (waited too long in queue)")
+                updateJobState()
+                updateStatusNotification(currentNotificationSummary())
+                return@Runnable
+            }
+        }
+        queueTimers[job.id] = runnable
+        mainHandler.postDelayed(runnable, wait)
+    }
+
+    private fun clearQueueTimer(jobId: String) {
+        queueTimers.remove(jobId)?.let { mainHandler.removeCallbacks(it) }
     }
 
     /**
@@ -329,7 +380,11 @@ class WorkerService : Service(), SlotListener {
         if (Parallel.allResting(routes, coolUntilByRoute, SystemClock.elapsedRealtime())) {
             while (jobQueue.isNotEmpty()) {
                 val job = jobQueue.removeFirst()
-                sendResultPayload(Protocol.serializeResult(job.id, Protocol.STATUS_ERROR))
+                clearQueueTimer(job.id)
+                sendResultPayload(Protocol.serializeResult(
+                    job.id, Protocol.STATUS_ERROR,
+                    reason = "every proxy is resting after a failure", category = "proxy"
+                ))
                 WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} -> ERROR (every proxy is resting after a failure)")
             }
         }
@@ -351,6 +406,7 @@ class WorkerService : Service(), SlotListener {
 
     private fun startJob(slot: LoginSlot, job: IncomingMessage.Job, proxy: ProxyEntry?) {
         mainHandler.removeCallbacks(releaseSlotsRunnable)
+        clearQueueTimer(job.id)
         acquireWakeLock()
         val route = Proxies.routeOf(proxy)
         val via = if (proxy != null) " via proxy ${proxy.label}" else ""
@@ -384,7 +440,11 @@ class WorkerService : Service(), SlotListener {
         val payload = Protocol.serializeResult(
             id = result.jobId,
             status = result.status,
-            loginCode = if (result.status == Protocol.STATUS_SUCCESS) result.loginCode else null
+            loginCode = if (result.status == Protocol.STATUS_SUCCESS) result.loginCode else null,
+            reason = result.reason,
+            category = Protocol.outcomeCategory(result.status, result.reason, result.routeFailed),
+            routeFailed = result.routeFailed,
+            engine = result.engine
         )
         sendResultPayload(payload)
 
@@ -404,6 +464,24 @@ class WorkerService : Service(), SlotListener {
      */
     private fun noteRouteOutcome(job: ActiveJob, result: JobResult) {
         val route = job.route
+        val now = SystemClock.elapsedRealtime()
+        if (result.challenged) {
+            val recent = (routeChallengeStrikes[route] ?: mutableListOf())
+                .filter { now - it < CHALLENGE_STRIKE_WINDOW_MS }
+                .toMutableList()
+            recent.add(now)
+            routeChallengeStrikes[route] = recent
+            if (recent.size >= CHALLENGE_STRIKE_COUNT && !job.rotating) {
+                val until = now + CHALLENGE_COOLDOWN_MS
+                if ((coolUntilByRoute[route] ?: 0L) < until) coolUntilByRoute[route] = until
+                WorkerState.log(
+                    "${routeLabel(route)} had ${recent.size} challenges recently; "
+                        + "resting it for ${CHALLENGE_COOLDOWN_MS / 60_000} min"
+                )
+            }
+        } else if (result.status == Protocol.STATUS_SUCCESS) {
+            routeChallengeStrikes.remove(route)
+        }
         if (result.routeFailed) {
             // The next login gets a new IP: a rest would only stop the logins.
             if (job.rotating) return
@@ -423,18 +501,55 @@ class WorkerService : Service(), SlotListener {
         return "proxy ${proxy?.label ?: "?"}"
     }
 
-    override fun onSlotChallenge(slot: Int, jobId: String) {
+    override fun onSlotChallenge(slot: Int, jobId: String, manual: Boolean) {
         val running = active[jobId] ?: return
         running.challenge = true
         publishChallenges()
-        WorkerState.updateTally(prefs.tally.recordChallenge())
-        WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — challenge after ${formatElapsed(running.startedAt)}")
+        if (manual) {
+            WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — manual login needed after ${formatElapsed(running.startedAt)}")
+        } else {
+            WorkerState.updateTally(prefs.tally.recordChallenge())
+            WorkerState.log("job ${Protocol.shortId(jobId)} ${running.job.username} — challenge after ${formatElapsed(running.startedAt)}")
+            try {
+                webSocket?.send(Protocol.serializeChallenge(jobId))
+            } catch (_: Exception) {
+            }
+        }
+        postChallengeNotification(slot, running.job.username, manual)
+        openChallengeScreen(slot, jobId)
+    }
+
+    private fun logWebViewState() {
         try {
-            webSocket?.send(Protocol.serializeChallenge(jobId))
+            val pkg = WebViewCompat.getCurrentWebViewPackage(this)
+            val name = "${pkg?.packageName ?: "unknown"} ${pkg?.versionName ?: ""}".trim()
+            val missing = buildList {
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) add("message listener")
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) add("document-start script")
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) add("Client Hints metadata")
+                if (activeProxyFeatureMissing()) add("proxy override")
+            }
+            if (missing.isEmpty()) {
+                WorkerState.log("Android System WebView: $name")
+            } else {
+                WorkerState.log(
+                    "Android System WebView: $name — old WebView, update it from the Play Store "
+                        + "(missing: ${missing.joinToString(", ")})"
+                )
+            }
         } catch (_: Exception) {
         }
-        postChallengeNotification(slot, running.job.username)
-        openChallengeScreen(slot, jobId)
+    }
+
+    private fun activeProxyFeatureMissing(): Boolean =
+        Proxies.parseList(prefs.proxies).proxies.isNotEmpty() &&
+            !WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+
+    private fun webViewEngineLabel(): String = try {
+        val pkg = WebViewCompat.getCurrentWebViewPackage(this)
+        "android-webview ${pkg?.versionName ?: "unknown"}"
+    } catch (_: Exception) {
+        "android-webview unknown"
     }
 
     private fun clearChallenge(job: ActiveJob) {
@@ -449,6 +564,7 @@ class WorkerService : Service(), SlotListener {
     }
 
     private fun cancelJob(id: String, status: String) {
+        clearQueueTimer(id)
         val running = active.remove(id)
         if (running != null) {
             running.slot.cancel(id)
@@ -474,6 +590,7 @@ class WorkerService : Service(), SlotListener {
     /** Stops every login without a result and lets the slot processes go. */
     private fun cancelAllJobs() {
         mainHandler.removeCallbacks(releaseSlotsRunnable)
+        for (jobId in queueTimers.keys.toList()) clearQueueTimer(jobId)
         val stopped = active.values.toList()
         active.clear()
         for (running in stopped) {
@@ -604,8 +721,8 @@ class WorkerService : Service(), SlotListener {
         }
     }
 
-    /** One notification per slot: a fallback way into the captcha screen. */
-    private fun postChallengeNotification(slot: Int, username: String) {
+    /** One notification per slot: a fallback way into the captcha/login screen. */
+    private fun postChallengeNotification(slot: Int, username: String, manual: Boolean) {
         val pendingIntent = PendingIntent.getActivity(
             this,
             1 + slot,
@@ -617,8 +734,8 @@ class WorkerService : Service(), SlotListener {
             // The same urgent tone the captcha screen uses, so the notification and the
             // screen it opens read as one thing.
             .setColor(Ui.URGENT)
-            .setContentTitle("PTC challenge needs attention")
-            .setContentText("Tap to solve captcha for $username")
+            .setContentTitle(if (manual) "PTC login needs attention" else "PTC challenge needs attention")
+            .setContentText(if (manual) "Tap to sign in to PTC for $username" else "Tap to solve captcha for $username")
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setAutoCancel(false)
@@ -645,5 +762,8 @@ class WorkerService : Service(), SlotListener {
         private const val MAX_BACKOFF_MS = 30_000L
         private const val WAKELOCK_TIMEOUT_MS = 11L * 60L * 1000L
         private const val SLOT_IDLE_RELEASE_MS = 60_000L
+        private const val CHALLENGE_STRIKE_COUNT = 2
+        private const val CHALLENGE_STRIKE_WINDOW_MS = 10 * 60_000L
+        private const val CHALLENGE_COOLDOWN_MS = 2 * 60_000L
     }
 }
