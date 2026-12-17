@@ -117,7 +117,7 @@ class WebViewJobRunner(
 
     fun start() {
         val p = proxy
-        if (p == null) {
+        if (p == null || p.rotating) {
             mainHandler.post { startOnMain(null) }
         } else {
             Thread {
@@ -154,7 +154,9 @@ class WebViewJobRunner(
         }
 
         if (proxy != null) {
-            if (profile != null) {
+            if (proxy.rotating) {
+                onLog("job ${Protocol.shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only")
+            } else if (profile != null) {
                 onLog("job ${Protocol.shortId(job.id)} — proxy exit ${profile.exitIp} (${profile.timezone})")
             } else if (proxy.timezone.isNotBlank()) {
                 onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; using timezone ${proxy.timezone}")

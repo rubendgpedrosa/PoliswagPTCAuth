@@ -9,7 +9,7 @@ data class ProxyEntry(
     val password: String = "",
     /** The proxy changes its IP by itself: it never rests after a failure. */
     val rotating: Boolean = false,
-    /** Optional geo hints (parsed for parity with the extension; WebView does not emulate them). */
+    /** Optional geo hints: timezone is applied to the page; locale is informational. */
     val timezone: String = "",
     val locale: String = ""
 ) {
@@ -31,6 +31,7 @@ data class ProxyParseResult(val proxies: List<ProxyEntry>, val errors: List<Stri
 }
 
 object Proxies {
+    const val SESSION_PLACEHOLDER = "{session}"
     private val SCHEMES = setOf("http", "https", "socks5")
     private val ROTATING = Regex("^rotating\\s+", RegexOption.IGNORE_CASE)
 
@@ -145,6 +146,34 @@ object Proxies {
     }
 
     const val DIRECT = "direct"
+
+    /**
+     * True when the proxy's username or password carries the `{session}` placeholder.
+     * The app replaces it with a stable per-worker, per-route token so a provider's
+     * sticky-session username syntax keeps one exit IP for all requests of a login.
+     */
+    fun usesSessionTemplate(proxy: ProxyEntry): Boolean =
+        proxy.username.contains(SESSION_PLACEHOLDER) || proxy.password.contains(SESSION_PLACEHOLDER)
+
+    fun withSession(proxy: ProxyEntry, sessionId: String): ProxyEntry =
+        if (!usesSessionTemplate(proxy) || sessionId.isEmpty()) {
+            proxy
+        } else {
+            proxy.copy(
+                username = proxy.username.replace(SESSION_PLACEHOLDER, sessionId),
+                password = proxy.password.replace(SESSION_PLACEHOLDER, sessionId)
+            )
+        }
+
+    /** Replaces `{session}` with a deterministic token for this worker and route. */
+    fun resolveSession(proxy: ProxyEntry, workerId: String, route: String): ProxyEntry {
+        if (!usesSessionTemplate(proxy)) return proxy
+        val seed = "$workerId|$route|${proxy.username}|${proxy.password}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(seed.toByteArray(Charsets.UTF_8))
+        val sessionId = digest.joinToString("") { "%02x".format(it) }.take(10)
+        return withSession(proxy, sessionId)
+    }
 
     /**
      * Names the way a login goes out: the proxy's rule, or [DIRECT]. Used in logs and

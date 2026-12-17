@@ -83,4 +83,24 @@ class ProxiesTest {
         assertEquals(1, bad.errors.size)
         assertFalse(bad.errors.any { it.contains("secret") })
     }
+
+    @Test
+    fun sessionPlaceholderResolvesDeterministicallyPerWorkerAndRoute() {
+        val template = Proxies.parseLine("user-session-{session}:pass@host:8080 TZ=UTC")
+        assertTrue(Proxies.usesSessionTemplate(template))
+        assertFalse(Proxies.usesSessionTemplate(Proxies.parseLine("user:pass@host:8080")))
+        val route = Proxies.routeOf(template)
+        val resolved = Proxies.resolveSession(template, "worker-a", route)
+        assertTrue(Regex("user-session-[0-9a-f]{10}").matches(resolved.username))
+        assertEquals(resolved, Proxies.resolveSession(template, "worker-a", route))
+        assertFalse(resolved.username == Proxies.resolveSession(template, "worker-b", route).username)
+        assertFalse(resolved.username == Proxies.resolveSession(template, "worker-a", "http://host:8081").username)
+        assertEquals("http://host:8080", resolved.rule)
+        assertFalse(resolved.label.contains("user-session"))
+        // Password placeholders are supported too.
+        val inPassword = Proxies.parseLine("user:pass-{session}@host:8080")
+        val resolvedPassword = Proxies.resolveSession(inPassword, "worker-a", route)
+        assertTrue(Regex("pass-[0-9a-f]{10}").matches(resolvedPassword.password))
+        assertEquals("user", resolvedPassword.username)
+    }
 }

@@ -79,6 +79,8 @@ again when the file changes. Without `PROXIES_FILE` the helper never sends it. T
 list can hold proxy passwords: it goes only to workers that gave the token.
 Optional trailing hints `TZ=<IANA timezone>` and `LANG=<locale>` may follow a proxy
 line; the extension uses them for CDP timezone/locale/Accept-Language emulation.
+Android workers also replace `{session}` in a proxy username/password with a stable
+per-worker, per-route token for provider sticky-session syntax.
 
 - `url` is always `https://access.pokemon.com/…`. Workers must still check this
   and answer `ERROR` otherwise.

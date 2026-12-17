@@ -139,12 +139,20 @@ host:port:user:pass
 user:pass@host:port
 socks5://host:port
 ROTATING host:port:user:pass
+user-session-{session}:pass@host:port
 ```
 
 - `LOCAL` is the phone's own connection. It takes its turn with the proxies.
 - `ROTATING` before a proxy tells the app that the proxy changes its IP address
   automatically. Use it for a provider that gives one address for many IP
-  addresses. A rotating proxy does not rest after a failure.
+  addresses. A rotating proxy does not rest after a failure, and the app skips the
+  exit-IP lookup/timezone/WebRTC rewrite for it (the relay-only WebRTC guard stays).
+- A proxy whose username or password contains `{session}` is resolved per worker
+  and route to a stable token, for providers whose sticky-session syntax uses the
+  username or password (for example `user-session-{session}:pass@host:port` or
+  `user-sessid-{session}:pass@host:port`). Put it without `ROTATING` so a failed
+  route rests normally. Check your provider's sticky-session format; if it uses a
+  separate sticky endpoint/port instead, enter that endpoint directly.
 - When a proxy is used, the app asks a public geo-IP service (`ipwho.is`, fallback
   `ipinfo.io`) through that proxy for its exit IP and timezone (or uses the optional
   `tz=Europe/Lisbon` annotation on the proxy line). Before the page loads it aligns

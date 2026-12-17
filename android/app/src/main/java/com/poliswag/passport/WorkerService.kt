@@ -409,11 +409,12 @@ class WorkerService : Service(), SlotListener {
         clearQueueTimer(job.id)
         acquireWakeLock()
         val route = Proxies.routeOf(proxy)
+        val resolvedProxy = proxy?.let { Proxies.resolveSession(it, prefs.workerId, route) }
         val via = if (proxy != null) " via proxy ${proxy.label}" else ""
         WorkerState.log("job ${Protocol.shortId(job.id)} for ${job.username} — starting$via")
 
-        active[job.id] = ActiveJob(job, slot, route, proxy?.rotating == true, System.currentTimeMillis())
-        slot.start(job, proxy)
+        active[job.id] = ActiveJob(job, slot, route, resolvedProxy?.rotating == true, System.currentTimeMillis())
+        slot.start(job, resolvedProxy)
     }
 
     override fun onSlotState(slot: Int, jobId: String, state: String) {
