@@ -36,6 +36,12 @@
             android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
+        <activity
+            android:name=".DiagnosticsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <!-- Everything that can be set, in the console's own process: a row edit here
              is what Start reads. -->
         <activity

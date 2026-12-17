@@ -10,12 +10,17 @@ official Pokémon Trainer Club login site.
   received from the user's own Dragonite instance via the local helper, used
   **only** to perform the login on `https://access.pokemon.com`, and the
   resulting login code is returned to the local helper.
+- **Proxy exit lookup (Android, only when proxies are configured):** the app asks a
+  public geo-IP service (`ipwho.is`, falling back to `ipinfo.io`) through the login
+  proxy for that proxy's exit IP and timezone, so the page's timezone and WebRTC
+  candidates match the proxy. No account credentials are sent.
 
 ## What it does NOT do
 
 - It does **not** store credentials or login codes.
 - It does **not** send any data to the developer.
-- It does **not** send any data to third parties or analytics services.
+- It does **not** send any data to third parties or analytics services, except the
+  proxy geo-IP lookup described above when proxies are configured.
 - The extension and the Android app contact no remote servers other than the
   official Pokémon login site and the user's own helper.
 - The helper, once a day, asks this project's public release page on GitHub which

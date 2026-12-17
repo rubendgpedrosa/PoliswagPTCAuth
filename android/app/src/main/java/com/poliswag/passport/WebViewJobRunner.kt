@@ -116,7 +116,17 @@ class WebViewJobRunner(
     }
 
     fun start() {
-        mainHandler.post { startOnMain() }
+        val p = proxy
+        if (p == null) {
+            mainHandler.post { startOnMain(null) }
+        } else {
+            Thread {
+                val profile = ProxyProfileLookup.fetch(p)
+                mainHandler.post {
+                    if (!finished) startOnMain(profile)
+                }
+            }.start()
+        }
     }
 
     fun cancel() {
@@ -128,7 +138,7 @@ class WebViewJobRunner(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startOnMain() {
+    private fun startOnMain(profile: ProxyProfile?) {
         if (finished) return
         // The page script reports back through a web message listener. Without it the
         // job could never finish, so fail now instead of hanging until the timeout.
@@ -143,8 +153,33 @@ class WebViewJobRunner(
             return
         }
 
+        if (proxy != null) {
+            if (profile != null) {
+                onLog("job ${Protocol.shortId(job.id)} — proxy exit ${profile.exitIp} (${profile.timezone})")
+            } else if (proxy.timezone.isNotBlank()) {
+                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; using timezone ${proxy.timezone}")
+            } else {
+                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; timezone/WebRTC alignment skipped")
+            }
+        }
+        val proxyConfigJson = proxy?.let { p ->
+            val timezone = p.timezone.ifEmpty { profile?.timezone.orEmpty() }
+            val exitIp = profile?.exitIp.orEmpty()
+            if (timezone.isEmpty() && exitIp.isEmpty()) {
+                null
+            } else {
+                try {
+                    JSONObject()
+                        .put("timezone", timezone)
+                        .put("exitIp", exitIp)
+                        .toString()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
         val combinedScript = try {
-            PageScriptBuilder.loadCombinedScript(appContext, bridgeName, manualLogin)
+            PageScriptBuilder.loadCombinedScript(appContext, bridgeName, manualLogin, proxyConfigJson)
         } catch (e: Exception) {
             finishWithResult(Protocol.STATUS_ERROR, null, "failed to load page script: ${e.message}")
             return
@@ -170,11 +205,11 @@ class WebViewJobRunner(
         val settings = wv.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
-        settings.userAgentString = UrlUtils.sanitizeUserAgent(settings.userAgentString)
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
-            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(settings, emptySet())
+        val spoof = WebViewSpoof.apply(settings) { warning ->
+            onLog("job ${Protocol.shortId(job.id)} — warning: $warning")
         }
-        val brand = presentAsChrome(settings)
+        val brand = spoof.brand
+        configuredMetadata = spoof.metadata
         // Bot-check trouble on one device often comes from its WebView: name it in the log.
         val engine = WebViewCompat.getCurrentWebViewPackage(appContext)
         engineLabel = buildString {
@@ -581,81 +616,6 @@ class WebViewJobRunner(
             (appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeViewImmediate(host)
         } catch (_: Exception) {
         }
-    }
-
-    /**
-     * The User-Agent text above already reads as Chrome. The browser also sends a brand
-     * list (Sec-CH-UA, navigator.userAgentData) that still says "Android WebView";
-     * rebuild it as Chrome's brand list (Google Chrome, Chromium, GREASE) with matching
-     * full version and device metadata. Versions and platform stay the real ones.
-     */
-    private fun presentAsChrome(settings: android.webkit.WebSettings): String {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) return "Android WebView (cannot change)"
-        return try {
-            val current = WebSettingsCompat.getUserAgentMetadata(settings)
-            val source = current.brandVersionList.firstOrNull { it.brand == "Android WebView" }
-                ?: current.brandVersionList.firstOrNull { it.brand == "Google Chrome" }
-                ?: current.brandVersionList.firstOrNull()
-            val major = source?.majorVersion?.takeIf { it.isNotEmpty() }
-                ?: current.fullVersion.orEmpty().substringBefore('.').ifEmpty { "0" }
-            val full = source?.fullVersion?.takeIf { it.isNotEmpty() }
-                ?: current.fullVersion.orEmpty().ifEmpty { "$major.0.0.0" }
-            val majorInt = major.toIntOrNull() ?: 120
-            // Chromium's exact UA-CH brand generation and stable permutation
-            // (components/embedder_support/user_agent_utils.cc).
-            val greaseChars = listOf(" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_")
-            val greaseBrand = "Not${greaseChars[majorInt % greaseChars.size]}A${greaseChars[(majorInt + 1) % greaseChars.size]}Brand"
-            val greaseVersion = listOf("8", "99", "24")[majorInt % 3]
-            val grease = UserAgentMetadata.BrandVersion.Builder()
-                .setBrand(greaseBrand).setMajorVersion(greaseVersion)
-                .setFullVersion("$greaseVersion.0.0.0").build()
-            val chromeBrand = UserAgentMetadata.BrandVersion.Builder()
-                .setBrand("Google Chrome").setMajorVersion(major).setFullVersion(full).build()
-            val chromiumBrand = UserAgentMetadata.BrandVersion.Builder()
-                .setBrand("Chromium").setMajorVersion(major).setFullVersion(full).build()
-            val inputBrands = listOf(grease, chromiumBrand, chromeBrand)
-            val orders = listOf(
-                listOf(0, 1, 2), listOf(0, 2, 1), listOf(1, 0, 2),
-                listOf(1, 2, 0), listOf(2, 0, 1), listOf(2, 1, 0)
-            )
-            val order = orders[majorInt % orders.size]
-            val brands: List<UserAgentMetadata.BrandVersion> = List(3) { inputBrands[0] }.toMutableList().also { shuffled ->
-                for (i in inputBrands.indices) shuffled[order[i]] = inputBrands[i]
-            }
-            val platform = current.platform?.takeIf { it.isNotEmpty() } ?: "Android"
-            val platformVersion = normalizePlatformVersion(
-                current.platformVersion?.takeIf { it.isNotEmpty() } ?: Build.VERSION.RELEASE
-            )
-            val model = current.model?.takeIf { it.isNotEmpty() } ?: Build.MODEL
-            val updated = UserAgentMetadata.Builder(current)
-                .setBrandVersionList(brands)
-                .setFullVersion(full)
-                .setPlatform(platform)
-                .setPlatformVersion(platformVersion)
-                .setModel(model)
-                .setMobile(true)
-                .build()
-            WebSettingsCompat.setUserAgentMetadata(settings, updated)
-            configuredMetadata = updated
-            val uaVersion = Regex("Chrome/([0-9.]+)").find(settings.userAgentString)?.groupValues?.getOrNull(1)
-            if (!uaVersion.isNullOrEmpty()) {
-                val uaMajor = uaVersion.substringBefore('.')
-                val fullMajor = full.substringBefore('.')
-                if (uaMajor.isNotEmpty() && fullMajor.isNotEmpty() && uaMajor != fullMajor) {
-                    onLog("job ${Protocol.shortId(job.id)} — warning: UA Chrome/$uaVersion differs from Client Hints Chrome/$full")
-                }
-            }
-            "Google Chrome $major ($greaseBrand $greaseVersion)"
-        } catch (_: Exception) {
-            // Keep the WebView's own values rather than fail the job.
-            "Android WebView (change failed)"
-        }
-    }
-
-    private fun normalizePlatformVersion(raw: String): String {
-        val parts = raw.split('.').mapNotNull { it.toIntOrNull() }.toMutableList()
-        while (parts.size < 3) parts.add(0)
-        return parts.take(3).joinToString(".")
     }
 
     private fun handleFingerprint(msg: JSONObject) {

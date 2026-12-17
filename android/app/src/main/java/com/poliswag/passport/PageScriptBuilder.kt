@@ -5,6 +5,7 @@ import android.content.Context
 object PageScriptBuilder {
     private const val BRIDGE_TOKEN = "__POLISWAG_BRIDGE_NAME__"
     private const val MANUAL_TOKEN = "__POLISWAG_MANUAL__"
+    private const val PROXY_CONFIG_TOKEN = "__POLISWAG_PROXY_CONFIG__"
 
     @Volatile
     private var cachedTemplate: String? = null
@@ -15,11 +16,17 @@ object PageScriptBuilder {
      * window. [bridgeName] is generated per job (and removed from window after it is
      * captured), and [manual] leaves the form to a person.
      */
-    fun loadCombinedScript(context: Context, bridgeName: String, manual: Boolean): String {
+    fun loadCombinedScript(
+        context: Context,
+        bridgeName: String,
+        manual: Boolean,
+        proxyConfigJson: String? = null
+    ): String {
         val template = template(context)
         return template
             .replace(BRIDGE_TOKEN, bridgeName)
             .replace(MANUAL_TOKEN, if (manual) "true" else "false")
+            .replace(PROXY_CONFIG_TOKEN, proxyConfigJson ?: "null")
     }
 
     private fun template(context: Context): String {
@@ -31,6 +38,7 @@ object PageScriptBuilder {
             // time); content_android.js is this app's own glue.
             val pageLogic = assets.open("pageLogic.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val inputSim = assets.open("inputSim.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val proxyAlign = assets.open("proxy_align.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val contentJs = assets.open("content_android.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val combined = """
                 (function () {
@@ -38,6 +46,7 @@ object PageScriptBuilder {
                 var __pwScope = {};
                 var self = __pwScope;
                 var globalThis = __pwScope;
+                var __poliswagProxyConfig = $PROXY_CONFIG_TOKEN;
                 $pageLogic
                 ;
                 $inputSim
@@ -70,6 +79,7 @@ object PageScriptBuilder {
                   try { __pwFakeNative.add(fn); } catch (_) {}
                   return fn;
                 }
+                __pwScope.__nativeLike = __pwNativeLike;
                 var __pwFakeToString = __pwNativeLike({
                   toString() {
                     if (__pwFakeNative.has(this)) {
@@ -92,7 +102,7 @@ object PageScriptBuilder {
                 // servers while keeping a native-looking RTCPeerConnection constructor.
                 try {
                   var __pwOrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
-                  if (typeof __pwOrigRTC === 'function') {
+                  if (typeof __pwOrigRTC === 'function' && !(__poliswagProxyConfig && __poliswagProxyConfig.exitIp)) {
                     var __pwSafeRTC = __pwNativeLike(function RTCPeerConnection(config) {
                       var safe = {};
                       if (config && typeof config === 'object') {
@@ -416,6 +426,15 @@ object PageScriptBuilder {
                       writable: true,
                       configurable: true
                     });
+                  }
+                } catch (_) {}
+                // Timezone/WebRTC alignment with the proxy's real exit. Runs before the
+                // page's own scripts; when no exit was found the relay-only guard above
+                // stays in place instead.
+                $proxyAlign
+                try {
+                  if (__pwScope.proxyAlign && __poliswagProxyConfig) {
+                    __pwScope.proxyAlign.installProxyShim(__poliswagProxyConfig);
                   }
                 } catch (_) {}
                 var __poliswagManual = $MANUAL_TOKEN;

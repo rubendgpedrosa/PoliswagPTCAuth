@@ -300,6 +300,15 @@ class SettingsActivity : AppCompatActivity() {
         overlayChevron = Ui.chevron(this).apply { visibility = View.GONE }
         overlayRow.addView(overlayChevron)
         devicePanel.addView(overlayRow)
+        devicePanel.addView(Ui.rowDivider(this))
+        val stealthRow = row(
+            label = "Browser stealth check",
+            value = Ui.rowValue(this, "Run"),
+            listening = {
+                startActivity(Intent(this@SettingsActivity, DiagnosticsActivity::class.java))
+            }
+        )
+        devicePanel.addView(stealthRow.view)
 
         // This phone: the id the helper knows it by. Read only, and copyable.
         page.addView(Ui.sectionLabel(this, "This phone"))
