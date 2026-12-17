@@ -74,6 +74,11 @@ go through the phone's own connection.
   `navigator.webdriver`, visible automation names, page visibility). Warnings there
   point to the cause of bot-check trouble. If the WebView is too old, the log says
   to update **Android System WebView** from the Play Store.
+- **Browser stealth check.** In **Settings → Device setup → Browser stealth check**
+  you can run the same page script, WebView spoofing and native tap/typing path
+  against a local test page. It prints the UA / Client Hints, `window.chrome`,
+  injected globals, trusted-input events, WebRTC candidates, timezone and the
+  BrowserAudit warnings, and saves the report to `files/diag-result.json`.
 - **Hidden WebView markers.** The injected page script runs inside a private scope
   so it adds no automation globals. The page bridge is randomly named and removed
   from `window` after capture. Small compatibility patches cover missing
@@ -140,6 +145,15 @@ ROTATING host:port:user:pass
 - `ROTATING` before a proxy tells the app that the proxy changes its IP address
   automatically. Use it for a provider that gives one address for many IP
   addresses. A rotating proxy does not rest after a failure.
+- When a proxy is used, the app asks a public geo-IP service (`ipwho.is`, fallback
+  `ipinfo.io`) through that proxy for its exit IP and timezone (or uses the optional
+  `tz=Europe/Lisbon` annotation on the proxy line). Before the page loads it aligns
+  `Intl`/`Date` timezone and rewrites WebRTC ICE/SDP candidates to that exit IP.
+  The event log shows the exit IP/timezone it saw, or that the lookup failed; if no
+  exit IP was found, the relay-only WebRTC guard stays in place. Rotating proxies
+  that change IP between connections can still mismatch the lookup vs the page
+  request, so use sticky sessions or same-timezone exits when possible. Locale and
+  `Accept-Language` still come from the phone; a device VPN gives full alignment.
 - If the helper has a proxy list (`PROXIES_FILE`), the helper sends it to the app.
   The app then uses that list in place of the **Proxies** box. The event log shows
   each new list.
