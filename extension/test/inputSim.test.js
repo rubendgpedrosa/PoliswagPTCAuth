@@ -10,7 +10,8 @@ const T = (el) => el.events.map((e) => e.type);
 const EMAIL_SEL = 'input[name="username"], input#username, input[name="email"], input[type="email"], input#email, input.username-input, input[autocomplete="username"], input[autocomplete="email"]';
 const PW_SEL = 'input[name="password"], input[type="password"], input.password-input, input[autocomplete="current-password"]';
 const SUBMIT_SEL = 'button[type="submit"], input[type="submit"], .sign-in-button, button:not([type])';
-const CONSENT_SEL = '#accept, [name="allow_submit"], button[type="submit"], input[type="submit"]';
+const CONSENT_CHECK_SEL = 'input#accept[type="checkbox"], input[name="accept"][type="checkbox"], #accept[role="checkbox"]';
+const CONSENT_ALLOW_SEL = '[name="allow_submit"]';
 
 function fakeEl(tag) {
   return {
@@ -230,10 +231,64 @@ test('clickConsent taps the allow_submit control', async () => {
   const allow = fakeEl('button');
   allow.attrs.name = 'allow_submit';
   const doc = fakeDoc({
-    [CONSENT_SEL]: allow,
+    [CONSENT_ALLOW_SEL]: allow,
   });
   assert.strictEqual(await sim.clickConsent(doc, desktop), true);
   assert.strictEqual(T(allow).at(-1), 'click');
+});
+
+test('clickConsent ticks the accept checkbox and then taps Allow', async () => {
+  const checkbox = fakeEl('input');
+  checkbox.attrs.type = 'checkbox';
+  checkbox.checked = false;
+  checkbox.click = function () { this.checked = true; this.clicks += 1; this.events.push({ type: 'click' }); };
+  const allow = fakeEl('button');
+  allow.attrs.name = 'allow_submit';
+  const order = [];
+  checkbox.dispatchEvent = function (e) { this.events.push(e); order.push('checkbox'); return true; };
+  allow.dispatchEvent = function (e) { this.events.push(e); order.push('allow'); return true; };
+  const doc = fakeDoc({
+    [CONSENT_CHECK_SEL]: checkbox,
+    [CONSENT_ALLOW_SEL]: allow,
+    '#accept': checkbox,
+  });
+  assert.strictEqual(await sim.clickConsent(doc, desktop), true);
+  assert.strictEqual(checkbox.checked, true);
+  assert.strictEqual(checkbox.clicks, 1);
+  assert.strictEqual(allow.clicks, 1);
+  assert.ok(order.indexOf('checkbox') < order.indexOf('allow'));
+});
+
+test('clickConsent scrolls a long consent page until lazy Allow becomes enabled', async () => {
+  const allow = fakeEl('button');
+  allow.attrs.name = 'allow_submit';
+  allow.disabled = true;
+  const doc = {
+    documentElement: { scrollHeight: 2000, scrollTop: 0 },
+    querySelector: (sel) => (sel === CONSENT_ALLOW_SEL ? allow : null),
+  };
+  const prevHeight = globalThis.innerHeight;
+  globalThis.innerHeight = 800;
+  let scrollCalls = 0;
+  const deps = {
+    ...desktop,
+    native: {
+      scroll: async (dx, dy) => {
+        scrollCalls += 1;
+        doc.documentElement.scrollTop += dy;
+        if (scrollCalls >= 3) allow.disabled = false;
+        return { ok: true };
+      },
+      tap: async () => ({ ok: true }),
+    },
+  };
+  try {
+    assert.strictEqual(await sim.clickConsent(doc, deps), true);
+  } finally {
+    globalThis.innerHeight = prevHeight;
+  }
+  assert.ok(scrollCalls >= 3);
+  assert.strictEqual(allow.disabled, false);
 });
 
 test('clickConsent returns false when there is nothing to tap', async () => {

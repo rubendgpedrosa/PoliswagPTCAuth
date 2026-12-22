@@ -150,6 +150,16 @@ In **Settings → Input** the extension has seven options:
 - **Manual login**: opens the login window for a person to type the credentials.
   Recommended for Firefox/Zen, which cannot send trusted input, or when comparing a
   human login with an automated one.
+- **Visible login window:** Chrome clamps timers to about one second in a hidden,
+  occluded or minimized window, which turns the human-like typing pauses into
+  seconds each and lets the helper timeout cancel the login. Before typing, the
+  extension brings the login window forward and waits up to 8 seconds for the page
+  to be visible and its timers to run normally. A visible but merely unfocused
+  window is accepted for trusted input; only OS-level input requires focus. If the
+  page stays hidden or occluded, the job fails with a clear "login page is hidden
+  or occluded" error. For unattended Chrome, launch it with
+  `--disable-background-timer-throttling --disable-backgrounding-occluded-windows
+  --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion`.
 - **Persistent profile (normal window, off by default)**: opens logins in the normal,
   non-incognito browser profile instead of a private window. PTC cookies are cleared
   before and after each login and Imperva state still travels per route, but page

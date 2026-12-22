@@ -317,7 +317,7 @@ class DiagnosticsActivity : AppCompatActivity() {
         val worker = fp.optJSONObject("worker")
         if (worker != null) {
             val pageUa = fp.optString("ua", "")
-            val pagePlatform = fp.optString("platform", "")
+            val pagePlatform = fp.optString("navigatorPlatform", "")
             val pageTimezone = fp.optString("timezone", "")
             val pageLocale = fp.optString("locale", "")
             val workerUa = worker.optString("ua", "")

@@ -738,13 +738,13 @@ async function applyRouteEmulation(tabId, route, jobId, storage) {
   }
 }
 
-// One input sequence at a time per tab: the content script awaits each reply, and
-// typing at 40-140 ms per character arrives faster than a command round trip.
+// One input sequence at a time per tab. Pacing belongs to the content script (which
+// runs in the visible login tab); do not sleep between CDP commands here, because
+// this control page can be a background tab whose timers Chrome clamps to ~1 s.
 function sendInput(tabId, commands) {
   const run = async () => {
     for (const command of commands) {
       await chrome.debugger.sendCommand({ tabId }, command.method, command.params);
-      if (command.delayMs > 0) await sleep(command.delayMs);
     }
     return { ok: true };
   };
@@ -1852,6 +1852,35 @@ async function focusTab(tabId) {
   }
 }
 
+// Bring the login tab's window forward (helps OS-level input and visible timers).
+// Whether the page is actually visible/throttled is checked by the content script;
+// merely being unfocused does not block trusted input.
+async function ensureLoginFocus(tabId) {
+  try {
+    let tab = await chrome.tabs.get(tabId);
+    if (!tab.active) await chrome.tabs.update(tabId, { active: true });
+    let win = await chrome.windows.get(tab.windowId);
+    if (win.state === 'minimized') {
+      await chrome.windows.update(tab.windowId, { state: 'normal' });
+    }
+    if (!win.focused) {
+      try {
+        await chrome.windows.update(tab.windowId, { focused: true, drawAttention: true });
+      } catch {
+        await chrome.windows.update(tab.windowId, { focused: true });
+      }
+    }
+    tab = await chrome.tabs.get(tabId);
+    win = await chrome.windows.get(tab.windowId);
+    return { ok: true, focused: win.focused === true, active: tab.active === true };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err && err.message ? err.message : 'could not read the login window',
+    };
+  }
+}
+
 function clearChallengeNotification(jobId) {
   const id = `challenge-${jobId}`;
   notificationTabs.delete(id);
@@ -2254,7 +2283,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // Asked once per page, before the first tap: is trusted input available here?
   if (msg.type === 'job-mode') {
     const warmingTab = !!(warming && tabId && warming.tabId === tabId);
-    sendResponse({ manual: warmingTab || !!settings.manualLogin, warming: warmingTab });
+    sendResponse({
+      manual: warmingTab || !!settings.manualLogin,
+      warming: warmingTab,
+      needsFocus: !IS_FIREFOX_FAMILY,
+    });
     return false;
   }
   if (msg.type === 'native-status') {
@@ -2335,6 +2368,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   if (msg.type === 'need-credentials') {
     sendResponse({ job: true, username: job.username, password: job.password });
+    return true;
+  }
+  if (msg.type === 'ensure-focus') {
+    ensureLoginFocus(tabId).then(sendResponse);
     return true;
   }
   if (msg.type === 'state') {

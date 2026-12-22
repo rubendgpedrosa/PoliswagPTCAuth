@@ -799,7 +799,7 @@ class WebViewJobRunner(
         val pageLocale = msg.optString("locale", "")
         val worker = msg.optJSONObject("worker")
         if (worker != null) {
-            val pagePlatform = msg.optString("platform", "")
+            val pagePlatform = msg.optString("navigatorPlatform", "")
             val workerUa = worker.optString("ua", "")
             if (workerUa.isNotEmpty() && workerUa != ua) warnings.add("Web Worker userAgent differs from the page")
             val workerPlatform = worker.optString("platform", "")

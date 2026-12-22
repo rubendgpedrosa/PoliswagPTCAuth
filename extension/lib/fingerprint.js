@@ -110,7 +110,11 @@
     const w = s.worker;
     if (w && typeof w === 'object') {
       if (w.ua && s.ua && w.ua !== s.ua) warnings.push('Web Worker userAgent differs from the page');
-      if (w.platform && s.platform && w.platform !== s.platform) warnings.push('Web Worker platform differs from the page');
+      // s.platform is the Client-Hint platform ("Linux"/"Android"); the Worker sees
+      // navigator.platform ("Linux x86_64"/"Linux armv8l"). Compare like with like.
+      if (w.platform && s.navigatorPlatform && w.platform !== s.navigatorPlatform) {
+        warnings.push('Web Worker platform differs from the page');
+      }
       if (typeof w.hardwareConcurrency === 'number' && typeof s.hardwareConcurrency === 'number'
           && w.hardwareConcurrency !== s.hardwareConcurrency) {
         warnings.push('Web Worker hardwareConcurrency differs from the page');

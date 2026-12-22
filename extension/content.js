@@ -148,6 +148,7 @@ let loginSubmitted = false;
 let submitAttempts = 0;
 let submitRetryTimer = null;
 let consentClicked = false;
+let consentRetryTimer = null;
 let challengeReported = false;
 let challengeNoted = false;
 let lastReportedState = null;
@@ -164,12 +165,14 @@ let impervaReloadTimer = null;
 // evaluate() waits for the answer, so the form is never typed into before it arrives.
 let manual = false;
 let warmingMode = false;
+let needsFocus = false;
 const modeKnown = new Promise((resolve) => {
   try {
     chrome.runtime.sendMessage({ type: 'job-mode' }, (resp) => {
       void chrome.runtime.lastError;
       manual = !!(resp && resp.manual);
       warmingMode = !!(resp && resp.warming);
+      needsFocus = !!(resp && resp.needsFocus);
       resolve();
     });
   } catch {
@@ -194,7 +197,47 @@ function stopWork() {
     clearTimeout(submitRetryTimer);
     submitRetryTimer = null;
   }
+  if (consentRetryTimer !== null) {
+    clearTimeout(consentRetryTimer);
+    consentRetryTimer = null;
+  }
   stuck.cancel();
+}
+
+// Chrome clamps timers to ~1 second in a hidden/occluded/minimized window, which
+// turns the human-like typing pauses into multi-second waits. A visible but merely
+// unfocused window is fine for trusted input (only OS-level input needs focus), so
+// require visibility and working timers rather than hasFocus().
+async function requestLoginFocus() {
+  if (!needsFocus) return { ok: true };
+  const askFocus = () => new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ type: 'ensure-focus' }, (r) => {
+        void chrome.runtime.lastError;
+        resolve(r || null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+  const visible = () => document.visibilityState === 'visible';
+  const timersWork = async () => {
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return Date.now() - started < 350;
+  };
+  await askFocus();
+  if (visible() && (await timersWork())) return { ok: true };
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    await askFocus();
+    if (visible() && (await timersWork())) return { ok: true };
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return {
+    ok: false,
+    reason: visible() ? 'background timers are clamped' : 'login page is hidden or occluded',
+  };
 }
 
 function readImpervaStorage() {
@@ -312,6 +355,7 @@ async function collectFingerprint() {
       fullBrands: high && Array.isArray(high.fullVersionList) ? high.fullVersionList.map((b) => b.brand) : [],
       mobile: uaData && typeof uaData.mobile === 'boolean' ? uaData.mobile : null,
       platform: (uaData && uaData.platform) || navigator.platform || '',
+      navigatorPlatform: navigator.platform || '',
       model: (high && high.model) || '',
       platformVersion: (high && high.platformVersion) || '',
       architecture: (high && high.architecture) || '',
@@ -504,6 +548,16 @@ function armSubmitRetry() {
   }, 6500);
 }
 
+function armConsentRetry() {
+  if (consentRetryTimer !== null) clearTimeout(consentRetryTimer);
+  consentRetryTimer = setTimeout(() => {
+    consentRetryTimer = null;
+    if (done) return;
+    consentClicked = false;
+    evaluate();
+  }, 3500);
+}
+
 async function evaluate() {
   if (done) return;
   if (evaluateRunning) {
@@ -538,6 +592,10 @@ async function evaluate() {
     }
     if (state !== 'challenge' && state !== 'unknown') challengeNoted = false;
     if (state !== 'challenge') challengeReported = false;
+    if (state !== 'consent' && consentRetryTimer !== null) {
+      clearTimeout(consentRetryTimer);
+      consentRetryTimer = null;
+    }
     if (state !== 'login' && submitRetryTimer !== null) {
       clearTimeout(submitRetryTimer);
       submitRetryTimer = null;
@@ -598,19 +656,35 @@ async function evaluate() {
           // If the form was not ready (or the submit button disabled), allow a retry
           // on the next mutation.
           // A short reading pause before touching the form looks less mechanical.
-          void idlePointer().then(() => sim.humanDelay(450, 1300)).then(() => fillAndSubmitLogin()).then((ok) => {
+          void (async () => {
+            const focus = await requestLoginFocus();
+            if (done) return;
+            if (!focus.ok) {
+              finishWith('ERROR', {
+                reason: `login page is hidden or occluded — bring the Chrome login window to the front (background timers are throttled): ${focus.reason}`,
+                category: 'not_visible',
+              });
+              return;
+            }
+            await idlePointer();
+            await sim.humanDelay(450, 1300);
+            const ok = await fillAndSubmitLogin();
             if (!ok) {
               loginSubmitted = false;
               return;
             }
             armSubmitRetry();
-          }, () => { loginSubmitted = false; });
+          })().catch(() => { loginSubmitted = false; });
         }
         return;
       case 'consent':
+        if (manual) return;
         if (!consentClicked) {
           consentClicked = true;
-          void sim.humanDelay(400, 1200).then(() => sim.clickConsent(document)).then((ok) => { if (!ok) consentClicked = false; }, () => { consentClicked = false; });
+          void sim.humanDelay(400, 1200).then(() => sim.clickConsent(document)).then((ok) => {
+            if (!ok) { consentClicked = false; return; }
+            armConsentRetry();
+          }, () => { consentClicked = false; });
         }
         return;
       default:

@@ -9,6 +9,7 @@ const SNAP = {
   brands: ['Chromium', 'Google Chrome', 'Not_A Brand'],
   mobile: false,
   platform: 'Linux',
+  navigatorPlatform: 'Linux x86_64',
   webdriver: false,
   hasChrome: true,
   languages: ['en-US', 'en'],
@@ -127,7 +128,7 @@ test('compare accepts matching Accept-Language, worker, and geometry values', ()
       ...SNAP,
       locale: 'en-US',
       worker: {
-        ua: SNAP.ua, platform: SNAP.platform, hardwareConcurrency: 8,
+        ua: SNAP.ua, platform: SNAP.navigatorPlatform, hardwareConcurrency: 8,
         language: 'en-US', languages: ['en-US', 'en'], timezone: 'Europe/Lisbon', locale: 'en-US',
       },
       hardwareConcurrency: 8,

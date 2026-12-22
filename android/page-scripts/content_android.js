@@ -19,6 +19,7 @@
   let submitAttempts = 0;
   let submitRetryTimer = null;
   let consentClicked = false;
+  let consentRetryTimer = null;
   let challengeReported = false;
   let manualReported = false;
   let challengeNoted = false;
@@ -238,6 +239,7 @@
         fullBrands,
         mobile: uaData && typeof uaData.mobile === 'boolean' ? uaData.mobile : null,
         platform: (uaData && uaData.platform) || '',
+        navigatorPlatform: navigator.platform || '',
         model: (high && high.model) || '',
         platformVersion: (high && high.platformVersion) || '',
         architecture: (high && high.architecture) || '',
@@ -311,6 +313,10 @@
       clearTimeout(submitRetryTimer);
       submitRetryTimer = null;
     }
+    if (consentRetryTimer !== null) {
+      clearTimeout(consentRetryTimer);
+      consentRetryTimer = null;
+    }
   }
 
   function finishWith(status, extra) {
@@ -360,6 +366,16 @@
     }, 6500);
   }
 
+  function armConsentRetry() {
+    if (consentRetryTimer !== null) clearTimeout(consentRetryTimer);
+    consentRetryTimer = setTimeout(() => {
+      consentRetryTimer = null;
+      if (done) return;
+      consentClicked = false;
+      evaluate();
+    }, 3500);
+  }
+
   async function evaluate() {
     if (done) return;
     if (!document.documentElement) return;
@@ -388,6 +404,10 @@
       }
       if (state !== 'challenge' && state !== 'unknown') challengeNoted = false;
       if (state !== 'challenge') challengeReported = false;
+      if (state !== 'consent' && consentRetryTimer !== null) {
+        clearTimeout(consentRetryTimer);
+        consentRetryTimer = null;
+      }
       if (state !== 'login' && submitRetryTimer !== null) {
         clearTimeout(submitRetryTimer);
         submitRetryTimer = null;
@@ -464,7 +484,10 @@
           }
           if (!consentClicked) {
             consentClicked = true;
-            void sim.humanDelay(400, 1200).then(() => clickConsent()).then((ok) => { if (!ok) consentClicked = false; }, () => { consentClicked = false; });
+            void sim.humanDelay(400, 1200).then(() => clickConsent()).then((ok) => {
+              if (!ok) { consentClicked = false; return; }
+              armConsentRetry();
+            }, () => { consentClicked = false; });
           }
           return;
         default:

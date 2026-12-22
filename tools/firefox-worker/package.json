@@ -1,0 +1,13 @@
+{
+  "name": "poliswag-firefox-worker",
+  "description": "Playwright Firefox worker for PoliswagPTCAuth",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "node worker.js",
+    "test": "python3 test_fixture.py"
+  },
+  "dependencies": {
+    "playwright": "1.63.0"
+  }
+}
