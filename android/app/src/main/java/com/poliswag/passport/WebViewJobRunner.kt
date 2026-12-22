@@ -8,6 +8,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -519,6 +520,13 @@ class WebViewJobRunner(
                     "page load error (${error.errorCode}: ${error.description})",
                     routeFailed = UrlUtils.isRouteFailureError(error.errorCode)
                 )
+            }
+
+            override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) {
+                // The Error 15 page answered a form POST: the reload loads nothing, so end
+                // the login here instead of at the local timeout.
+                dontResend.sendToTarget()
+                finishWithResult(Protocol.STATUS_ERROR, null, "blocked by Imperva after the form was sent", routeFailed = true)
             }
 
             override fun onReceivedHttpError(

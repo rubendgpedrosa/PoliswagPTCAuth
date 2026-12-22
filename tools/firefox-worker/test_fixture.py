@@ -4,6 +4,9 @@
 Starts a tiny mock PTC site (login -> hCaptcha-ish challenge -> consent with
 checkbox + lazy Allow button -> pokemongo:// login code) and a mock helper
 WebSocket server, runs the worker headless, and checks the reported result.
+
+Two more cases run at the same time: PTC refuses the account with HTTP 403 (the
+proxy must not rest), and a captcha before the login form with a --proxy override.
 """
 
 import asyncio
@@ -21,7 +24,13 @@ EXPECTED_USER = "fixtureuser"
 EXPECTED_PASS = "FixturePass123"
 LOGIN_CODE = "FIXTURECODE123"
 
-state = {"login_posts": 0, "requests": []}
+CAPTCHA_FIRST = """<!doctype html>
+<html><head><title>PTC fixture captcha</title></head>
+<body>
+<p>Please verify you are a human</p>
+<iframe src="https://newassets.hcaptcha.com/captcha/v1/x/static/hcaptcha.html#frame=challenge"></iframe>
+<script>setTimeout(function () { location.href = '/login?solved=1'; }, 1600);</script>
+</body></html>"""
 
 
 class FixtureHandler(BaseHTTPRequestHandler):
@@ -39,11 +48,15 @@ class FixtureHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        state = self.server.state
         state["requests"].append(("GET", path))
         if path == "/oauth2/auth":
             self.send_response(302)
             self.send_header("Location", "/login?login_challenge=fixture")
             self.end_headers()
+            return
+        if path == "/login" and state["case"] == "captcha-first" and parsed.query != "solved=1":
+            self.send_html(200, CAPTCHA_FIRST)
             return
         if path == "/login":
             body = f"""<!doctype html>
@@ -99,15 +112,29 @@ class FixtureHandler(BaseHTTPRequestHandler):
             return
         self.send_html(404, "not found")
 
+    def do_CONNECT(self):
+        # The fixture is also the --proxy target, so no request leaves this computer.
+        self.send_error(502)
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        state = self.server.state
         state["requests"].append(("POST", path))
         length = int(self.headers.get("Content-Length", "0") or 0)
         raw = self.rfile.read(length).decode("utf-8", "replace")
         form = urllib.parse.parse_qs(raw)
         if path == "/login":
             state["login_posts"] += 1
+            if state["case"] == "refused":
+                raw = b"<html><body>Forbidden</body></html>"
+                self.send_response(403)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("X-Iinfo", "9-123-0 0NNN RT(1 2) q(0 0 0 -1) r(0 0)")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             user = (form.get("username") or [""])[0]
             password = (form.get("password") or [""])[0]
             if user != EXPECTED_USER or password != EXPECTED_PASS:
@@ -137,20 +164,23 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.send_html(404, "not found")
 
 
-def start_http():
+def start_http(case):
     server = ThreadingHTTPServer(("127.0.0.1", 0), FixtureHandler)
+    server.state = {"case": case, "login_posts": 0, "requests": []}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, server.server_address[1]
 
 
-async def run_test():
-    http_server, http_port = start_http()
+async def run_test(case):
+    http_server, http_port = start_http(case)
+    state = http_server.state
     helper_state = {}
     got_result = asyncio.Event()
 
     async def helper_handler(websocket, _path=None):
-        await websocket.send(json.dumps({"type": "proxies", "proxies": ""}))
+        helper_list = "http://127.0.0.1:9" if case == "captcha-first" else ""
+        await websocket.send(json.dumps({"type": "proxies", "proxies": helper_list}))
         await websocket.send(json.dumps({
             "type": "job",
             "id": "fixture-job-1",
@@ -187,6 +217,8 @@ async def run_test():
             "--worker-id", "firefox-fixture-test",
             "--test",
         ]
+        if case == "captcha-first":
+            worker_args += ["--proxy", f"http://127.0.0.1:{http_port}"]
         if "--headful" not in sys.argv:
             worker_args.append("--headless")
         proc = await asyncio.create_subprocess_exec(
@@ -204,7 +236,7 @@ async def run_test():
                     break
                 text = line.decode("utf-8", "replace").rstrip()
                 output.append(text)
-                print("worker:", text, flush=True)
+                print(f"{case}:", text, flush=True)
 
         reader_task = asyncio.create_task(reader())
         try:
@@ -221,14 +253,24 @@ async def run_test():
         http_server.shutdown()
 
     result = helper_state.get("result")
-    ok = bool(
-        result
-        and result.get("status") == "SUCCESS"
-        and result.get("login_code") == LOGIN_CODE
-        and helper_state.get("challenge") is True
-        and state["login_posts"] == 1
-    )
-    print("\n--- summary ---")
+    if case == "refused":
+        ok = bool(
+            result
+            and result.get("status") == "ERROR"
+            and result.get("reason", "").startswith("refused by the PTC login")
+            and not result.get("route_failed")
+        )
+    else:
+        ok = bool(
+            result
+            and result.get("status") == "SUCCESS"
+            and result.get("login_code") == LOGIN_CODE
+            and helper_state.get("challenge") is True
+            and state["login_posts"] == 1
+        )
+    if case == "captcha-first":
+        ok = ok and any(f"proxy http 127.0.0.1:{http_port}" in line for line in output)
+    print(f"\n--- summary: {case} ---")
     print("result:", json.dumps(result, indent=2))
     print("challenge:", helper_state.get("challenge"), "login_posts:", state["login_posts"])
     print("requests:", state["requests"])
@@ -236,5 +278,10 @@ async def run_test():
     return 0 if ok else 1
 
 
+async def main():
+    codes = await asyncio.gather(*(run_test(c) for c in ("success", "refused", "captcha-first")))
+    return max(codes)
+
+
 if __name__ == "__main__":
-    sys.exit(asyncio.run(run_test()))
+    sys.exit(asyncio.run(main()))

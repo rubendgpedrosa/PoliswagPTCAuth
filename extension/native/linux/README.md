@@ -15,8 +15,7 @@ normal page-event fallback if trusted input is off).
 - Input clicks, keys, backspace and wheel events go through `/dev/uinput`; the
   extension does not call CDP `Input.dispatch*` while the host handles a request.
 - **Route timezone/locale hints and saved `reese84` localStorage still use the
-  debugger.** When a route has `TZ=`/`LANG=` hints, an auto-resolved exit timezone,
-  or saved Imperva storage, the extension still attaches `chrome.debugger` for
+  debugger.** When a route has `TZ=`/`LANG=` hints or saved Imperva storage, the extension still attaches `chrome.debugger` for
   those emulation/storage commands. If you want a completely debugger-free login,
   use a route/profile without those hints and cookie reuse, or wait for a later
   persistent-profile change.
@@ -36,6 +35,9 @@ normal page-event fallback if trusted input is off).
 - Single logical desktop layout. Multi-monitor layouts, negative screen
   coordinates and unusual fractional scaling are not supported; out-of-bounds
   points are refused and fall back.
+- On Wayland, a window does not know its position. Clicks and scrolls use OS input only
+  when the login window is full screen. If not, they use trusted input. Keys use OS input.
+- Clicks and scrolls use OS input only when the page zoom is 100%.
 - US keyboard layout only. Non-ASCII characters are refused by the host and fall
   back to CDP trusted input (`Input.insertText`) when trusted input is available.
 - The host uses two virtual devices (`Poliswag OS Input Pointer` and
@@ -47,17 +49,38 @@ normal page-event fallback if trusted input is off).
 
 - Linux with Python 3.
 - A graphical session (`WAYLAND_DISPLAY` or `DISPLAY` set).
-- Permission to write `/dev/uinput`. On most distributions the `input` group has
-  write access:
+- Permission to write `/dev/uinput`. If `/dev/uinput` is not writable, the host
+  reports the error and the extension uses trusted input.
 
-  ```bash
-  ls -l /dev/uinput        # e.g. crw-rw---- root input
-  groups                   # includes input?
-  sudo usermod -aG input "$USER"
-  ```
+### Give access to `/dev/uinput`
 
-  Log out and back in after adding the group. If `/dev/uinput` is not writable,
-  the host reports the error and the extension falls back to trusted input.
+> [!CAUTION]
+> Do not add your user to the `input` group for this. That group can also read
+> `/dev/input/event*`. Each program that you run could then record all your keystrokes.
+
+The udev rule below gives access only to `/dev/uinput`, and only to the user at the
+screen. Each program of that user can then send input, but cannot read keystrokes.
+
+1. Make the rule:
+
+   ```bash
+   echo 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' | sudo tee /etc/udev/rules.d/60-poliswag-uinput.rules
+   ```
+
+2. Load the rule:
+
+   ```bash
+   sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=uinput
+   ```
+
+3. Make sure that your user has access:
+
+   ```bash
+   test -w /dev/uinput && echo "access is OK"
+   ```
+
+To remove the access, delete `/etc/udev/rules.d/60-poliswag-uinput.rules` and restart
+the computer.
 
 ## Install
 
@@ -146,7 +169,7 @@ will fall back as soon as the setting is off.
 | Log message contains | Meaning / fix |
 |---|---|
 | `Specified native messaging host not found` | The extension ID in `install.sh` does not match, or the browser was not restarted/reloaded after installing. Rerun `install.sh` with the ID from `chrome://extensions`, reload the extension, then reload the control tab. |
-| `cannot open /dev/uinput` | Add the user to the `input` group and log out/in, or otherwise grant write access to `/dev/uinput`. |
+| `cannot open /dev/uinput` | Do the steps in [Give access to `/dev/uinput`](#give-access-to-devuinput). |
 | `no graphical session` | The browser is running without `WAYLAND_DISPLAY` or `DISPLAY`; use a desktop session. |
 | `handshake timeout` | The host started but did not answer; run the host manually (above) to see its stderr. |
 | `OS input skipped (login window is not focused)` | Keep the login window active while a job runs, or leave trusted input enabled as the fallback. |

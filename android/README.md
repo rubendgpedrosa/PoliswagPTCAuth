@@ -71,14 +71,15 @@ go through the phone's own connection.
   app also works, but the page is fully hidden.
 - **Full-screen login window.** In Settings, **Full-screen login window** shows the
   background login page full screen instead of the 1-pixel window. It needs "Display
-  over other apps"; the overlay is visible but not focusable or touchable, so it
-  covers other apps while a login runs without taking your input. For captchas and
+  over other apps". The window covers other apps while a login runs. On Android 12
+  and newer, the other apps also do not react to touch during that time. For captchas and
   manual login the app still opens its normal login screen. Off by default.
 - **Persistent profile.** In Settings, **Persistent profile** keeps WebView page
   storage, cache and history between logins. Cookies are still cleared before each
-  login and the per-route Imperva cookie/`reese84` jar is still restored, but the
-  shared WebView profile can link accounts; use it for a single account only. Off by
-  default.
+  login and the per-route Imperva cookie jar is still restored, but the
+  shared WebView profile can link accounts; use it for a single account only. The
+  `reese84` page token stays in the profile and can move from one proxy to the next.
+  Off by default.
 - **Browser check.** When a job starts, the event log names the Android System
   WebView version and whether the page looks like Chrome (User-Agent, Client Hints,
   `navigator.webdriver`, visible automation names, page visibility, screen/window
@@ -118,10 +119,11 @@ go through the phone's own connection.
 ## If logins fail
 
 - **The page shows an error in place of the login form** (often "Error 15"). PTC's
-  bot check blocks the phone's connection. When the block page is Imperva's Error 15
-  JS-check interstitial, the app reloads once after the challenge runs; if the
-  reloaded page is still blocked, end the job and put the phone on a different
-  connection. Mobile data usually works. Or add proxies (see below).
+  bot check blocks the phone's connection. If the page has HTTP status 403, 429 or
+  503, the app ends the login immediately. If an Error 15 page has a different status,
+  the app reloads the page one time. If the page is still blocked, the app ends the
+  login. Put the phone on a different connection. Mobile data usually works. Or add
+  proxies (see below).
 - **The event log shows "bot-check page with no captcha".** PTC showed its
   "Pardon Our Interruption" page, but no captcha came. Nobody can solve this page.
   Thus the app ends the login after 15 seconds and does not call you. A proxy that

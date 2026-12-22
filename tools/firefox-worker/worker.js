@@ -265,6 +265,7 @@ function cancelJob(jobId) {
 }
 
 function handleProxiesMessage(text) {
+  if (config.proxyOverride) return; // --proxy replaces the helper's list
   proxyList = proxies.parseList(text);
   proxyIndex = 0;
   routeRestUntil.clear();
@@ -938,12 +939,22 @@ async function handleJob(job) {
 
     page = await context.newPage();
     let hcaptchaSeen = false;
+    let navPending = false;
     let observedCode = null;
     let lastBlocked = null;
 
+    page.on('framenavigated', (frame) => {
+      if (frame !== page.mainFrame()) return;
+      navPending = false;
+      hcaptchaSeen = false; // it described the previous page
+    });
+    page.on('requestfailed', (request) => {
+      if (request.isNavigationRequest()) navPending = false;
+    });
     page.on('request', (request) => {
       const url = request.url();
       try {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navPending = true;
         if (pageLogic.isHCaptchaRequest(url)) hcaptchaSeen = true;
       } catch {}
       if (/pokemongolive\.com|\/dl\?|pokemongo:\/\/|127\.0\.0\.1|localhost/i.test(url)) {
@@ -996,7 +1007,7 @@ async function handleJob(job) {
     while (Date.now() < deadline) {
       if (jobCtx.cancelled) return;
       if (page.isClosed()) {
-        log(`job ${shortId(job.id)} — page closed`);
+        sendResult(jobCtx, { status: 'ERROR', reason: 'job tab closed', category: 'error' }, engine);
         return;
       }
 
@@ -1025,14 +1036,18 @@ async function handleJob(job) {
 
       if (lastBlocked) {
         const imperva = pageLogic.parseImpervaError(snapshot.html, snapshot.url, snapshot.text);
-        const reason = imperva
+        // A bad account says nothing about the proxy: do not rest it.
+        const accountRefused = !imperva && pageLogic.isPtcRefusal(lastBlocked.status, lastBlocked.headers);
+        const reason = accountRefused
+          ? 'refused by the PTC login (HTTP 403): check the account'
+          : imperva
           ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`
           : `blocked by the bot check (HTTP ${lastBlocked.status})`;
         const blockText = (snapshot.text || '').replace(/\s+/g, ' ').trim().slice(0, 400);
         log(`job ${shortId(job.id)} — HTTP ${lastBlocked.status} page=${lastBlocked.url}`
           + ` headers=${JSON.stringify(lastBlocked.headers)} text=${JSON.stringify(blockText)}`);
         sendResult(jobCtx, {
-          status: 'ERROR', reason, category: 'blocked', route_failed: true,
+          status: 'ERROR', reason, category: accountRefused ? 'error' : 'blocked', route_failed: !accountRefused,
         }, engine);
         return;
       }
@@ -1082,7 +1097,7 @@ async function handleJob(job) {
       }
 
       if (state === 'consent') {
-        if (Date.now() - consentLastAttempt >= 3500) {
+        if (!navPending && Date.now() - consentLastAttempt >= 3500) {
           consentLastAttempt = Date.now();
           log(`job ${shortId(job.id)} — consent page; handling Allow`);
           try {
@@ -1090,6 +1105,7 @@ async function handleJob(job) {
           } catch (err) {
             log(`job ${shortId(job.id)} — consent handling error: ${err && err.message ? err.message.split('\n')[0] : err}`);
           }
+          consentLastAttempt = Date.now();
         }
         await sleep(400);
         continue;

@@ -43,8 +43,7 @@ chmod +x "$HOST_SCRIPT"
 
 if [ ! -w /dev/uinput ]; then
   echo "warning: /dev/uinput is not writable by $USER." >&2
-  echo "         Add the user to the input group and log out/in:" >&2
-  echo "           sudo usermod -aG input $USER" >&2
+  echo "         Do the steps in 'Give access to /dev/uinput' in $HERE/README.md" >&2
   echo "         (until then the extension falls back to trusted input)." >&2
 fi
 

@@ -64,7 +64,9 @@ not print the token. You can set `WORKER_TOKEN` in place of `HELPER_ENV`.
 
 `test_fixture.py` starts a mock PTC flow (login → hCaptcha-like challenge →
 consent page with checkbox and a scroll-gated Allow button → pokemongo login
-code) and a mock helper WebSocket server, then checks the worker result:
+code) and a mock helper WebSocket server, then checks the worker result. At the same
+time it tests an account that PTC refuses, and a captcha before the login form with
+`--proxy`:
 
 ```bash
 python3 test_fixture.py            # headless

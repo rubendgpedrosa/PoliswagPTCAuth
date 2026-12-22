@@ -10,11 +10,10 @@ official Pokémon Trainer Club login site.
   received from the user's own Dragonite instance via the local helper, used
   **only** to perform the login on `https://access.pokemon.com`, and the
   resulting login code is returned to the local helper.
-- **Proxy exit lookup (workers, only when proxies are configured):** the Android app
-  and the browser extension ask a public geo-IP service (`ipwho.is`, falling back to
-  `ipinfo.io`) through the login proxy for that proxy's exit IP and timezone, so the
-  page's timezone and WebRTC candidates match the proxy. No account credentials are
-  sent.
+- **Proxy exit lookup (Android, only when proxies are configured):** the app asks a
+  public geo-IP service (`ipwho.is`, falling back to `ipinfo.io`) through the login
+  proxy for that proxy's exit IP and timezone, so the page's timezone and WebRTC
+  candidates match the proxy. No account credentials are sent.
 - **Bot-check state (workers, only when cookie reuse is enabled):** the worker keeps
   Imperva's bot-check cookies and the `reese84` page storage token in memory for the
   route that produced them, so the next login on that route looks like a returning

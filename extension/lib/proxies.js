@@ -6,7 +6,6 @@
 
   const SCHEMES = ['http', 'https', 'socks5'];
   const ROTATING = /^rotating\s+/i;
-  const GEO_LOOKUP_HOSTS = ['ipwho.is', 'ipinfo.io'];
 
   // Accepted forms: host:port, host:port:user:pass, user:pass@host:port, and any of
   // these with http://, https:// or socks5:// in front. ROTATING before a line marks
@@ -157,51 +156,12 @@
     return `${tag},${primary};q=0.9`;
   }
 
-  function isValidIp(value) {
-    if (typeof value !== 'string') return false;
-    const ip = value.trim();
-    if (!ip || ip.length > 45) return false;
-    if (ip.includes(':')) return /^[0-9a-fA-F:.]+$/.test(ip) && ip.includes(':');
-    const parts = ip.split('.');
-    return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-  }
-
-  // Parses an ipwho.is or ipinfo.io JSON response into the proxy's exit IP and
-  // timezone. Returns null for anything that is not a valid profile.
-  function parseGeoProfile(body) {
-    try {
-      const data = typeof body === 'string' ? JSON.parse(body) : body;
-      if (!data || typeof data !== 'object' || data.success === false) return null;
-      const ip = typeof data.ip === 'string' ? data.ip.trim() : '';
-      if (!isValidIp(ip)) return null;
-      let timezone = '';
-      if (typeof data.timezone === 'string') timezone = data.timezone;
-      else if (data.timezone && typeof data.timezone === 'object') timezone = data.timezone.id || '';
-      timezone = String(timezone || '').trim();
-      if (!timezone) return null;
-      try {
-        if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
-          new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-        }
-      } catch {
-        return null;
-      }
-      return { ip, timezone };
-    } catch {
-      return null;
-    }
-  }
-
-  // Chrome: a PAC script that sends only the PTC login site (and optionally the
-  // geo-IP lookup hosts) through the proxy, so the rest of the browser keeps its
-  // own connection.
-  function pacScript(proxy, options) {
+  // Chrome: a PAC script that sends only the PTC login site through the proxy, so the
+  // rest of the browser keeps its own connection.
+  function pacScript(proxy) {
     const kind = { http: 'PROXY', https: 'HTTPS', socks5: 'SOCKS5' }[proxy.scheme];
     const target = JSON.stringify(`${kind} ${hostPort(proxy)}`);
-    const hosts = ['access.pokemon.com'];
-    if (options && options.geoLookup) hosts.push(...GEO_LOOKUP_HOSTS);
-    const checks = hosts.map((host) => `host === ${JSON.stringify(host)}`).join(' || ');
-    return `function FindProxyForURL(url, host) {\n  if (${checks}) return ${target};\n  return "DIRECT";\n}`;
+    return `function FindProxyForURL(url, host) {\n  if (host === "access.pokemon.com") return ${target};\n  return "DIRECT";\n}`;
   }
 
   // Firefox: the answer for proxy.onRequest. null (own connection) gives "direct".
@@ -216,10 +176,7 @@
     return info;
   }
 
-  const api = {
-    parseLine, parseList, label, routeOf, acceptLanguage, pacScript, firefoxProxyInfo,
-    GEO_LOOKUP_HOSTS, isValidIp, parseGeoProfile,
-  };
+  const api = { parseLine, parseList, label, routeOf, acceptLanguage, pacScript, firefoxProxyInfo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.proxies = api;
 })(typeof self !== 'undefined' ? self : globalThis);

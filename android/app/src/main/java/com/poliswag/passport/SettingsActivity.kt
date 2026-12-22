@@ -272,7 +272,7 @@ class SettingsActivity : AppCompatActivity() {
         loginPanel.addView(Ui.rowDivider(this))
 
         val fullScreenRow = Ui.row(this)
-        fullScreenRow.addView(Ui.rowLabel(this, "Full-screen login window").apply {
+        fullScreenRow.addView(Ui.rowLabel(this, "Full-screen login window (blocks touch in other apps)").apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             isSingleLine = false
             maxLines = 2

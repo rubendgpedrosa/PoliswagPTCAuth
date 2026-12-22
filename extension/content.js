@@ -149,6 +149,10 @@ let submitAttempts = 0;
 let submitRetryTimer = null;
 let consentClicked = false;
 let consentRetryTimer = null;
+let consentRetries = 0;
+// The page is already on its way out: a second Allow would send the form again.
+let leaving = false;
+window.addEventListener('beforeunload', () => { leaving = true; });
 let challengeReported = false;
 let challengeNoted = false;
 let lastReportedState = null;
@@ -552,7 +556,8 @@ function armConsentRetry() {
   if (consentRetryTimer !== null) clearTimeout(consentRetryTimer);
   consentRetryTimer = setTimeout(() => {
     consentRetryTimer = null;
-    if (done) return;
+    if (done || leaving || consentRetries >= 2) return;
+    consentRetries += 1;
     consentClicked = false;
     evaluate();
   }, 3500);
@@ -568,9 +573,11 @@ async function evaluate() {
   try {
     await modeKnown;
     if (warmingMode) {
-      // A background warming tab only contributes its reese84 storage to the jar;
+      // A background warming tab only reports its reese84 storage and page state;
       // it never interacts with the login form or asks for credentials.
       reportStorageState();
+      const state = classifyPage(document.documentElement.outerHTML, document.body ? document.body.innerText : '');
+      try { chrome.runtime.sendMessage({ type: 'state', state }); } catch {}
       return;
     }
     if (!manual && !credentials) {

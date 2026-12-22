@@ -253,19 +253,23 @@ async function clearSiteData() {
 // a job; the Imperva jar restores only the route's bot-check state as needed.
 async function clearPtcCookies() {
   if (!chrome.cookies || typeof chrome.cookies.getAll !== 'function') return 0;
-  const urls = SITE_ORIGINS.map((origin) => `${origin}/`);
   let removed = 0;
-  for (const url of urls) {
+  for (const origin of SITE_ORIGINS) {
     let cookies = [];
     try {
-      cookies = await chrome.cookies.getAll({ url });
+      // The url filter also matches the path, so it misses cookies such as Path=/login;
+      // the domain filter finds those, and the url filter finds parent-domain cookies.
+      cookies = [
+        ...await chrome.cookies.getAll({ url: `${origin}/` }),
+        ...await chrome.cookies.getAll({ domain: new URL(origin).hostname }),
+      ];
     } catch {
       continue;
     }
     for (const cookie of cookies) {
       if (!cookie || !cookie.name) continue;
       try {
-        const details = { url, name: cookie.name };
+        const details = { url: `${origin}${cookie.path || '/'}`, name: cookie.name };
         if (cookie.storeId) details.storeId = cookie.storeId;
         if (await chrome.cookies.remove(details)) removed += 1;
       } catch {}
@@ -612,13 +616,23 @@ function sendOsInput(command) {
   });
 }
 
-async function osTargetReady(tabId) {
+async function osTargetReady(tabId, op) {
   try {
     const tab = await chrome.tabs.get(tabId);
     if (!tab || tab.active !== true) return { ok: false, error: 'login tab is not active' };
     const win = await chrome.windows.get(tab.windowId);
     if (!win || win.focused !== true) return { ok: false, error: 'login window is not focused' };
     if (win.state === 'minimized') return { ok: false, error: 'login window is minimized' };
+    if (op !== 'type' && op !== 'backspace') {
+      // A Wayland window does not know its position (screenX/screenY are 0), so a click
+      // could land in a different application.
+      if (win.state !== 'fullscreen' && osInputHost.info && osInputHost.info.session === 'wayland') {
+        return { ok: false, error: 'Wayland hides the window position; use full screen' };
+      }
+      if (Math.abs(await chrome.tabs.getZoom(tabId) - 1) > 0.01) {
+        return { ok: false, error: 'page zoom is not 100%' };
+      }
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err && err.message ? err.message : 'could not check login window focus' };
@@ -690,10 +704,10 @@ async function applyRouteEmulation(tabId, route, jobId, storage) {
   }
   const applied = [];
   if (hasStorage) {
-    // Runs before any page script on the login origin; plain localStorage writes
-    // only, no native-function patching, so it does not leave tamper traces.
+    // Runs before any page script on the login origin, on every page load: write only
+    // when the value is absent, so a newer token from the site is kept.
     const writes = Object.entries(storageValues)
-      .map(([key, value]) => `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)});`)
+      .map(([key, value]) => `if(localStorage.getItem(${JSON.stringify(key)})===null)localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)});`)
       .join('');
     const source = `(function(){try{if(location.hostname==="access.pokemon.com"){${writes}}}catch(e){}})();`;
     try {
@@ -784,7 +798,7 @@ async function handleNativeInput(tabId, msg) {
     if (!osInputHost.ready) {
       logOsFallbackOnce(tabId, osInputHost.lastError || 'native host is not ready');
     } else {
-      const target = await osTargetReady(tabId);
+      const target = await osTargetReady(tabId, msg.op);
       if (!target.ok) {
         logOsFallbackOnce(tabId, target.error);
       } else {
@@ -1153,6 +1167,9 @@ function persistOpenTabs() {
       windowId: tabWindows.get(tabId) || null,
       jobId: job.id,
     }));
+    if (warming && warming.tabId != null) {
+      entries.push({ tabId: warming.tabId, windowId: warming.windowId, jobId: 'warm' });
+    }
     if (entries.length === 0) sessionStorage.removeItem(OPEN_TABS_KEY);
     else sessionStorage.setItem(OPEN_TABS_KEY, JSON.stringify(entries));
   } catch {}
@@ -1198,12 +1215,10 @@ function outcomeCategory(result) {
 }
 
 // Chrome: point the browser's proxy setting for access.pokemon.com at the route.
-// The geo-IP lookup hosts ride the same PAC while a proxied login runs, so the
-// control tab can learn the exit timezone/IP without a second proxy setting.
 async function applyChromeProxy(route) {
   if (route) {
     await chrome.proxy.settings.set({
-      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route, { geoLookup: true }) } },
+      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route) } },
       scope: 'regular',
     });
   } else {
@@ -1216,36 +1231,11 @@ async function applyChromeProxy(route) {
   chromeRoute = route;
 }
 
-const GEO_ENDPOINTS = ['https://ipwho.is/', 'https://ipinfo.io/json'];
-const GEO_CACHE_MS = 10 * 60_000;
-const geoCache = new Map(); // route key -> { profile, at }
-
-async function resolveRouteProfile(route) {
-  if (!route || route.rotating || PER_TAB_PROXY) return null;
-  const key = proxies.routeOf(route);
-  const now = Date.now();
-  const cached = geoCache.get(key);
-  if (cached && now - cached.at < GEO_CACHE_MS) return cached.profile;
-  for (const url of GEO_ENDPOINTS) {
-    try {
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) continue;
-      const profile = proxies.parseGeoProfile(await res.text());
-      if (profile) {
-        geoCache.set(key, { profile, at: now });
-        return profile;
-      }
-    } catch {}
-  }
-  return null;
-}
-
 function setProxyList(text) {
   // The helper sends the list again on each connect: keep the rotation if it is the same.
   if (text === proxyListText) return;
   proxyListText = text;
   proxyList = proxies.parseList(text);
-  geoCache.clear();
   proxyIndex = 0;
   if (warmPlanner) warmPlanner.clear();
   if (warming) cancelWarming('proxy list changed');
@@ -1320,13 +1310,13 @@ async function maybeWarmNextRoute() {
     return;
   }
   const choice = warmPlanner.pick(
-    routes,
+    routes.filter((route) => (routeRestUntil.get(proxies.routeOf(route)) || 0) <= Date.now()),
     proxies.routeOf,
     (key, now) => impervaJar.hasFresh(key, now),
     Date.now(),
   );
   if (!choice) {
-    // Everything is fresh or cooling down; look again later so entries can be re-warmed
+    // Everything is fresh, resting or cooling down; look again later so entries can be re-warmed
     // after they age out.
     scheduleWarmTick(60_000);
     return;
@@ -1337,6 +1327,7 @@ async function maybeWarmNextRoute() {
     windowId: null,
     tabId: null,
     storage: {},
+    state: '',
     usedProxy: false,
     cancelled: false,
     wake: null,
@@ -1351,6 +1342,7 @@ async function maybeWarmNextRoute() {
     const tab = win && win.tabs && win.tabs[0];
     if (win && win.id != null) w.windowId = win.id;
     if (tab && tab.id != null) w.tabId = tab.id;
+    persistOpenTabs();
     if (w.cancelled) return;
     if (!win || win.id == null || !tab || tab.id == null) {
       throw new Error('could not open a background private window');
@@ -1361,19 +1353,16 @@ async function maybeWarmNextRoute() {
       await enableWebRtcGuard();
       if (w.cancelled) return;
     }
-    if (usingProxies() && w.route && !w.route.rotating && !PER_TAB_PROXY) {
-      try {
-        const profile = await resolveRouteProfile(w.route);
-        if (profile && !w.route.timezone) w.route = { ...w.route, timezone: profile.timezone };
-      } catch {}
-      if (w.cancelled) return;
-    }
     await applyRouteEmulation(tab.id, w.route, 'warm', null);
     if (w.cancelled) return;
     await chrome.tabs.update(tab.id, { url: IMPERVA_URL });
     if (w.cancelled) return;
     await warmSleep(w, warmPool.DEFAULT_SETTLE_MS);
     if (w.cancelled) return;
+    // A block page sets Imperva cookies too; never keep the state of a refused visit.
+    if (!w.state || w.state === 'blocked' || w.state === 'challenge') {
+      throw new Error(`login site did not open (${w.state || 'no page'})`);
+    }
     const storeId = await cookieStoreForTab(tab.id, true);
     if (storeId === undefined) throw new Error('could not find the private cookie store');
     const cookies = await chrome.cookies.getAll({ url: IMPERVA_URL, storeId });
@@ -1405,6 +1394,7 @@ async function maybeWarmNextRoute() {
         closingWindows -= 1;
       }
     }
+    persistOpenTabs();
     if (w.usedProxy) await disableWebRtcGuard();
     if (settings.warmImpervaCookies) scheduleWarmTick(2000);
     pumpJobs();
@@ -1424,7 +1414,7 @@ if (PER_TAB_PROXY) {
     } else {
       callback({});
     }
-  }, { urls: ['https://access.pokemon.com/*', 'https://ipwho.is/*', 'https://ipinfo.io/*'] }, ['asyncBlocking']);
+  }, { urls: ['https://access.pokemon.com/*'] }, ['asyncBlocking']);
   // The setting stays after the tab closes; give the PTC site its own connection back.
   window.addEventListener('pagehide', () => {
     if (chromeRoute) chrome.proxy.settings.clear({ scope: 'regular' });
@@ -1730,7 +1720,7 @@ async function startJob(job) {
     render();
     return;
   }
-  let route = choice.route;
+  const route = choice.route;
 
   const profilePlan = profileMode.plan({
     persistentProfile: settings.persistentProfile,
@@ -1788,29 +1778,13 @@ async function startJob(job) {
     }
   }
 
-  if (usingProxies() && route) {
-    if (route.rotating) {
-      log(`job ${shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only`);
-    } else {
-      try {
-        const profile = await resolveRouteProfile(route);
-        if (profile) {
-          log(`job ${shortId(job.id)} — proxy exit ${profile.ip} (${profile.timezone})`);
-          if (!route.timezone) {
-            route = { ...route, timezone: profile.timezone };
-            const activeJob = tabJobs.get(tab.id);
-            if (activeJob) activeJob.route = route;
-          }
-        } else {
-          log(`job ${shortId(job.id)} — proxy exit lookup failed${route.timezone ? `; using timezone ${route.timezone}` : ''}`);
-        }
-      } catch (err) {
-        log(`job ${shortId(job.id)} — proxy exit lookup failed: ${err && err.message ? err.message : err}`);
-      }
-    }
-  }
-
   if (usingProxies() && route) await enableWebRtcGuard();
+  // The job can end during the awaits above: do not touch the cookies of the next login.
+  const ended = () => !tabJobs.has(tab.id);
+  if (ended()) {
+    if (tabJobs.size + startingJobs.size === 0) await disableWebRtcGuard();
+    return;
+  }
 
   if (profilePlan.clearCookiesFirst) {
     try {
@@ -1821,6 +1795,7 @@ async function startJob(job) {
     }
   }
 
+  if (ended()) return;
   let restoredStorage = null;
   try {
     restoredStorage = await restoreRouteCookies(tab, route);
@@ -1942,6 +1917,17 @@ function clearChallengeNotificationByKey(notificationId) {
   } catch {}
 }
 
+// Runs at the end of every login, finished or cancelled.
+async function releaseLoginState(job) {
+  if (job.profileMode === profileMode.MODES.PERSISTENT) {
+    try {
+      const removed = await clearPtcCookies();
+      if (removed > 0) log(`job ${shortId(job.id)} — cleared ${removed} PTC cookies after login (persistent profile)`);
+    } catch {}
+  }
+  await disableWebRtcGuard();
+}
+
 function finishJob(tabId, result, { closeTab = true } = {}) {
   const job = tabJobs.get(tabId);
   if (!job) return;
@@ -1987,13 +1973,7 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
         await saveRouteCookies(tabId, job.incognito === true, job.route, result.status === 'SUCCESS', job._impervaStorage);
       }
     } catch {}
-    if (job.profileMode === profileMode.MODES.PERSISTENT) {
-      try {
-        const removed = await clearPtcCookies();
-        if (removed > 0) log(`job ${shortId(job.id)} — cleared ${removed} PTC cookies after login (persistent profile)`);
-      } catch {}
-    }
-    await disableWebRtcGuard();
+    await releaseLoginState(job);
   };
   finalize().finally(() => {
     finishingJobs -= 1;
@@ -2029,7 +2009,11 @@ function cancelJob(id, status) {
     const last = job.lastState ? ` (last page: ${job.lastState})` : '';
     log(`job ${shortId(id)} ${job.username} -> ${status} in ${elapsed(job.startedAt)} (server cancelled, closing tab)${last}`);
     render();
-    closeLoginTab(tabId).finally(pumpJobs);
+    finishingJobs += 1;
+    releaseLoginState(job).finally(() => {
+      finishingJobs -= 1;
+      closeLoginTab(tabId).finally(pumpJobs);
+    });
     return;
   }
 }
@@ -2264,14 +2248,18 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
           ? imperva.code === '15'
           : /error 15|blocked by our security service/i.test(text || '');
         const edgeChallenge = /main-iframe|_incapsula_resource|content="noindex, nofollow"/i.test(text || '');
-        const reason = imperva
+        // A bad account says nothing about the proxy: do not rest it.
+        const accountRefused = !imperva && !edgeChallenge && pageLogic.isPtcRefusal(code, picked);
+        const reason = accountRefused
+          ? 'refused by the PTC login (HTTP 403): check the account'
+          : imperva
           ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason}): this IP is refused before the login`
           : edgeError15
             ? 'blocked by Imperva (Error 15): this IP is refused before the login'
             : edgeChallenge
               ? 'blocked by Imperva (challenge page): this IP is refused before the login'
               : `blocked by the bot check (HTTP ${code})`;
-        finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: true });
+        finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: !accountRefused });
       });
     }
   }, { urls: ['https://access.pokemon.com/*'] }, ['responseHeaders', ...EXTRA_HEADERS]);
@@ -2297,6 +2285,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'input-fallback' && tabId && tabJobs.has(tabId) && !inputFallbackWarned.has(tabId)) {
     inputFallbackWarned.add(tabId);
     log(`job ${shortId(tabJobs.get(tabId).id)} — ${msg.reason || 'trusted input unavailable; using page events (isTrusted=false)'}`);
+    return false;
+  }
+  if (msg.type === 'state' && tabId && warming && warming.tabId === tabId) {
+    warming.state = msg.state;
     return false;
   }
   if (msg.type === 'storage-state' && tabId && warming && warming.tabId === tabId) {

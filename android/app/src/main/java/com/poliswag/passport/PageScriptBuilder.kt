@@ -41,7 +41,8 @@ object PageScriptBuilder {
             .put("pixelDepth", 24)
             .toString()
         val storageScript = if (!reese84.isNullOrEmpty()) {
-            "(function(){try{if(location.hostname==='access.pokemon.com'){" +
+            // Runs on every page load: keep a newer token that the site has set.
+            "(function(){try{if(location.hostname==='access.pokemon.com'&&localStorage.getItem('reese84')===null){" +
                 "localStorage.setItem('reese84', ${JSONObject.quote(reese84)});" +
                 "}}catch(_){}})();"
         } else {

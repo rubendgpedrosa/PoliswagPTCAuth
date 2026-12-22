@@ -229,7 +229,20 @@ test('parseImpervaError reads edet codes from page text, HTML, or the URL', () =
   assert.strictEqual(pageLogic.parseImpervaError('', '', 'edet=12').category, 'challenge');
   assert.deepStrictEqual(pageLogic.parseImpervaError('<html></html>', '', 'Access denied. Error 15'),
     { code: '15', reason: 'general bot protection', category: 'blocked' });
+  const refused = 'This request was blocked by our security service';
+  assert.strictEqual(pageLogic.parseImpervaError('', '', `Access denied. Error 16. ${refused}`).code, '16');
+  assert.strictEqual(pageLogic.parseImpervaError('', '', `${refused}. Error 17`).code, '17');
+  assert.strictEqual(pageLogic.parseImpervaError('', '', refused).code, '15');
   assert.strictEqual(pageLogic.parseImpervaError('<p>Sign in</p>', 'https://access.pokemon.com/login', 'Sign in'), null);
+});
+
+test('isPtcRefusal separates a refused account from a blocked IP', () => {
+  const iinfo = '9-123-0 0NNN RT(1 2) q(0 0 0 -1) r(0 0) ';
+  const html = 'text/html; charset=utf-8';
+  assert.strictEqual(pageLogic.isPtcRefusal(403, { 'x-iinfo': iinfo, 'content-type': html }), true);
+  assert.strictEqual(pageLogic.isPtcRefusal(403, { 'x-iinfo': `${iinfo}B15(4,200,0) U18`, 'content-type': 'text/html' }), false);
+  assert.strictEqual(pageLogic.isPtcRefusal(403, { 'content-type': html }), false);
+  assert.strictEqual(pageLogic.isPtcRefusal(429, { 'x-iinfo': iinfo, 'content-type': html }), false);
 });
 
 test('isRetryableImpervaError allows only one JS-check candidate: Error 15', () => {

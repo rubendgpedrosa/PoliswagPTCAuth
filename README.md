@@ -162,9 +162,9 @@ In **Settings → Input** the extension has seven options:
   --disable-renderer-backgrounding --disable-features=CalculateNativeWinOcclusion`.
 - **Persistent profile (normal window, off by default)**: opens logins in the normal,
   non-incognito browser profile instead of a private window. PTC cookies are cleared
-  before and after each login and Imperva state still travels per route, but page
-  storage, cache and the shared browser profile persist, so accounts can be linked by
-  the shared profile. Use for a single account only.
+  before and after each login, but page storage, cache and the shared browser profile
+  persist, so accounts can be linked by the shared profile. The `reese84` page token
+  also stays and can move from one proxy to the next. Use for a single account only.
 - **Reuse bot-check cookies** (on by default): after a successful login, keeps Imperva's
   bot-check cookies (`visid_incap_*`, `incap_ses_*`, `nlbi_*`, `reese84`, `___utmvc`,
   `x-d-token`) and the page's `localStorage["reese84"]` sensor token for that route, and
@@ -370,13 +370,9 @@ when every route is resting, a login fails at once with a clear error instead of
 waiting for the helper's timeout. A job also has a local watchdog, so a lost helper
 connection cannot leave a login tab open or block the next login.
 
-In Chrome/Edge/Brave, while a proxied login uses a non-rotating proxy, the extension
-also asks `ipwho.is` (falling back to `ipinfo.io`) through that proxy for its exit IP
-and timezone, and applies the timezone to the login tab. The lookup hosts are routed
-by the same PAC rule only while a proxied login runs; grant the extension's new host
-permissions if the browser asks. Firefox/Zen use the proxy line's `TZ=`/`LANG=`
-hints instead. A rotating proxy skips the exit lookup because its IP changes per
-request.
+The extension sends only the login site's traffic through the proxy. It does not look
+up the exit IP or the timezone of the proxy. To set the timezone of the login tab, put
+`TZ=` in the proxy line.
 
 While a proxied login runs, the extension temporarily sets the browser's WebRTC IP
 handling policy to `disable_non_proxied_udp` and restores the previous value when

@@ -20,6 +20,10 @@
   let submitRetryTimer = null;
   let consentClicked = false;
   let consentRetryTimer = null;
+  let consentRetries = 0;
+  // The page is already on its way out: a second Allow would send the form again.
+  let leaving = false;
+  window.addEventListener('beforeunload', () => { leaving = true; });
   let challengeReported = false;
   let manualReported = false;
   let challengeNoted = false;
@@ -370,7 +374,8 @@
     if (consentRetryTimer !== null) clearTimeout(consentRetryTimer);
     consentRetryTimer = setTimeout(() => {
       consentRetryTimer = null;
-      if (done) return;
+      if (done || leaving || consentRetries >= 2) return;
+      consentRetries += 1;
       consentClicked = false;
       evaluate();
     }, 3500);

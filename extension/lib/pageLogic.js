@@ -91,12 +91,11 @@
       if (match) { code = match[1]; break; }
     }
     if (!code) {
-      for (const source of sources) {
-        if (/\berror\s*15\b/i.test(source) || /blocked by our security service/i.test(source)) {
-          code = '15';
-          break;
-        }
-      }
+      // Errors 15, 16 and 17 share the "security service" sentence: read the number first.
+      const text = sources.join('\n');
+      const match = /\berror\s*(1[567])\b/i.exec(text);
+      if (match) code = match[1];
+      else if (/blocked by our security service/i.test(text)) code = '15';
     }
     if (!code) return null;
     const known = IMPERVA_ERROR_CODES[code];
@@ -105,6 +104,14 @@
       reason: known ? known.reason : 'unknown Imperva error',
       category: known ? known.category : 'edge',
     };
+  }
+
+  // PTC's own 403 (bad account) also passes through Imperva and carries x-iinfo, but only
+  // an edge block has B15 there and no charset. Same rule as Protocol.blockReason (Android).
+  function isPtcRefusal(status, headers) {
+    const iinfo = (headers && headers['x-iinfo']) || '';
+    const type = (headers && headers['content-type']) || '';
+    return status === 403 && iinfo !== '' && !(/\bB15\b/.test(iinfo) && !/charset/i.test(type));
   }
 
   // Error 15 is sometimes Imperva's JS-check interstitial rather than a final
@@ -279,7 +286,7 @@
 
   const api = {
     extractLoginCode, classifyPage, createStuckDetector, isLoadFailure, isHCaptchaRequest, describePage,
-    parseImpervaError, isRetryableImpervaError,
+    parseImpervaError, isPtcRefusal, isRetryableImpervaError,
     normalizeImpervaResourceUrl, isImpervaResourceUrl, findImpervaResource,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

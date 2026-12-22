@@ -214,7 +214,7 @@ class UinputDevice:
         except OSError as exc:
             raise HostError(
                 f"cannot open /dev/uinput ({exc.strerror or exc}); "
-                "add the user to the input group and log in again"
+                "see 'Give access to /dev/uinput' in native/linux/README.md"
             ) from exc
         try:
             fcntl.ioctl(self.fd, UI_SET_EVBIT, EV_SYN)
@@ -573,8 +573,8 @@ def check_environment():
     except OSError as exc:
         reason = exc.strerror or str(exc)
         return (
-            f"cannot open /dev/uinput ({reason}); add the user to the input group "
-            "and log in again"
+            f"cannot open /dev/uinput ({reason}); see 'Give access to /dev/uinput' "
+            "in native/linux/README.md"
         )
     os.close(fd)
     return ""

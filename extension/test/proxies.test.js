@@ -70,38 +70,6 @@ test('pacScript sends only the PTC site through the proxy', () => {
   assert.strictEqual(new Function(`${pacScript(parseLine('socks5://h:1080'))}; return FindProxyForURL;`)()('', 'access.pokemon.com'), 'SOCKS5 h:1080');
 });
 
-test('pacScript optionally routes the geo-IP lookup hosts through the same proxy', () => {
-  const proxy = parseLine('http://user:secret@host:8080');
-  const pac = pacScript(proxy, { geoLookup: true });
-  assert.ok(pac.includes('"access.pokemon.com"'));
-  assert.ok(pac.includes('"ipwho.is"'));
-  assert.ok(pac.includes('"ipinfo.io"'));
-  assert.ok(!pac.includes('secret'));
-  const FindProxyForURL = new Function(`${pac}; return FindProxyForURL;`)();
-  assert.strictEqual(FindProxyForURL('https://ipwho.is/', 'ipwho.is'), 'PROXY host:8080');
-  assert.strictEqual(FindProxyForURL('https://ipinfo.io/json', 'ipinfo.io'), 'PROXY host:8080');
-  assert.strictEqual(FindProxyForURL('https://example.com/', 'example.com'), 'DIRECT');
-  const plain = new Function(`${pacScript(proxy)}; return FindProxyForURL;`)();
-  assert.strictEqual(plain('https://ipwho.is/', 'ipwho.is'), 'DIRECT');
-});
-
-test('parseGeoProfile reads ipwho.is and ipinfo.io shapes and rejects invalid values', () => {
-  assert.deepStrictEqual(
-    proxies.parseGeoProfile(JSON.stringify({
-      ip: '203.0.113.10', success: true, timezone: { id: 'Europe/Lisbon' },
-    })),
-    { ip: '203.0.113.10', timezone: 'Europe/Lisbon' }
-  );
-  assert.deepStrictEqual(
-    proxies.parseGeoProfile({ ip: '198.51.100.7', timezone: 'America/New_York' }),
-    { ip: '198.51.100.7', timezone: 'America/New_York' }
-  );
-  assert.strictEqual(proxies.parseGeoProfile({ ip: '203.0.113.10', success: false, timezone: 'UTC' }), null);
-  assert.strictEqual(proxies.parseGeoProfile({ ip: 'not-an-ip', timezone: 'UTC' }), null);
-  assert.strictEqual(proxies.parseGeoProfile({ ip: '203.0.113.10', timezone: 'Not/AZone' }), null);
-  assert.strictEqual(proxies.parseGeoProfile('not json'), null);
-});
-
 test('firefoxProxyInfo carries the password only in the proxy header', () => {
   assert.deepStrictEqual(firefoxProxyInfo(null), { type: 'direct' });
   assert.deepStrictEqual(firefoxProxyInfo(parseLine('host:8080')), { type: 'http', host: 'host', port: 8080 });
