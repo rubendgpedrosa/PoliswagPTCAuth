@@ -2,6 +2,11 @@
 
 This app makes an Android phone or box into a **worker** for PoliswagPTCAuth.
 
+> [!NOTE]
+> We recommend the Chrome extension for most users. See the
+> [main README](../README.md#option-a-chrome-extension-recommended). Use this app when
+> you have no PC that stays on, or when you want logins through mobile data.
+
 1. The helper sends PTC logins to the app.
 2. The app does each login in a built-in browser.
 3. The app sends the login code back to the helper.
@@ -26,15 +31,16 @@ for example a scanner device that runs the game.
 1. Install the APK.
 2. Open **PoliswagPTCAuth**.
 3. When the app asks, allow notifications.
-4. In **Helper address**, type the helper's address. Example:
+4. Tap the **Settings** icon.
+5. Tap **Helper address**, type the helper's address and tap **Save**. Example:
    `ws://192.168.1.10:5090/ws`.
-5. In **Worker Token**, type the helper's `WORKER_TOKEN`.
-6. Tap **Allow background page window**, then turn on "Display over other apps".
-   This step is optional, but we recommend it. See
-   [Good to know](#good-to-know).
-7. Tap **Turn off battery saving for this app**. This stops Android from putting
-   the app to sleep.
-8. Tap **Start**.
+6. Tap **Worker token**, type the helper's `WORKER_TOKEN` and tap **Save**.
+7. Tap **Battery saving**, then allow the app to run without limits. When this is
+   correct, the row shows **Off**.
+8. Tap **Background page window**, then turn on "Display over other apps". This step is
+   optional, but we recommend it. See [Good to know](#good-to-know).
+9. Go back to the first screen.
+10. Tap **Start**.
 
 The status at the top shows **Connected** with a green dot. You do not have to do
 more. A permanent notification shows that the app runs.
@@ -145,8 +151,8 @@ The screen closes automatically when the login is complete.
 
 ## Proxies (optional)
 
-To send PTC logins through proxies, type them in the **Proxies** box. Type one
-proxy on each line. Each login uses the next proxy on the list. The app skips a
+To send PTC logins through proxies, tap **Proxies** in Settings. Type
+one proxy on each line. Each login uses the next proxy on the list. The app skips a
 proxy that rests after a failure. Keep the box empty to connect without a proxy.
 
 ```text
@@ -208,10 +214,10 @@ turn. It does not wait between logins.
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
-| Logins at once, in total | 1 to 100 | 1 | The maximum number of logins that the phone does at the same time. |
-| Rest a proxy or IP after it fails | 0 to 1440 min | 10 | The time that a failed proxy (or the phone's own connection) gets no logins. 0 turns the rest off. |
+| Logins at once | 1 to 100 | 1 | The maximum number of logins that the phone does at the same time. |
+| Rest a failed route | 0 to 1440 min | 10 | The time that a failed proxy (or the phone's own connection) gets no logins. 0 turns the rest off. |
 
-Set **Logins at once, in total** to the same number as Dragonite's
+Set **Logins at once** to the same number as Dragonite's
 `token_init_concurrency`.
 
 Examples:

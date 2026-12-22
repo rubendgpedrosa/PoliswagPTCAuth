@@ -7,7 +7,7 @@ server/      Helper (Go) and its Dockerfile
 extension/   Browser extension (worker)
 android/     Android app (worker)
 deploy/      Docker Compose example
-docs/        How the helper and the workers communicate
+docs/        Worker messages, and advanced settings
 ```
 
 [`docs/worker-protocol.md`](docs/worker-protocol.md) describes the messages

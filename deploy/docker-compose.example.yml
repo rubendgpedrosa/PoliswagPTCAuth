@@ -16,7 +16,8 @@ services:
       # Optional: if set, every login request must carry it in an x-auth-secret
       # header. Leave empty unless your Dragonite setup sends that header.
       AUTH_SECRET: ${AUTH_SECRET:-}
-      JOB_TIMEOUT_MS: "70000"
+      # Keep this some seconds below remote_auth_timeout_seconds in Dragonite.
+      JOB_TIMEOUT_MS: "115000"
     volumes:
       - passport-data:/data
     # Logins contain PTC passwords: keep this port on a private network (LAN,
@@ -28,6 +29,7 @@ services:
 # In Dragonite's config, on the same Docker network:
 #   [auth.ptc]
 #   remote_auth_url = "http://poliswag-passport:5090/api/v1/login-code"
+#   remote_auth_timeout_seconds = 120
 
 volumes:
   passport-data:
