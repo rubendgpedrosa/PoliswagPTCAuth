@@ -242,8 +242,13 @@ To update the Chrome extension:
 4. Click the reload icon on the **PoliswagPTCAuth** card.
 5. Click the PoliswagPTCAuth icon in the toolbar to open the control tab.
 
-To update the Android app, install the new APK on top of the old app. Do not
-uninstall the old app, because this deletes your settings.
+To update the Android app:
+
+1. Write down the helper address, the worker token and the proxies from **Settings**.
+2. Install the new APK.
+3. If Android refuses the new APK, uninstall the old app and install the new APK again.
+   This deletes your settings, so type them again.
+4. Open the app and tap **Start**.
 
 ## Troubleshooting
 
