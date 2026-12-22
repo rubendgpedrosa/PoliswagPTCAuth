@@ -63,10 +63,8 @@ async function idlePointer() {
   const w = self.innerWidth || 800;
   const h = self.innerHeight || 600;
   try {
-    for (let i = 0; i < 3; i++) {
-      await nativeInput.move(30 + Math.random() * Math.max(40, w - 60), 30 + Math.random() * Math.max(40, h - 60));
-      await sim.humanDelay(120, 320);
-    }
+    await nativeInput.move(30 + Math.random() * Math.max(40, w - 60), 30 + Math.random() * Math.max(40, h - 60));
+    await sim.humanDelay(120, 320);
   } catch {}
 }
 
@@ -674,7 +672,7 @@ async function evaluate() {
               return;
             }
             await idlePointer();
-            await sim.humanDelay(450, 1300);
+            await sim.humanDelay(250, 700);
             const ok = await fillAndSubmitLogin();
             if (!ok) {
               loginSubmitted = false;

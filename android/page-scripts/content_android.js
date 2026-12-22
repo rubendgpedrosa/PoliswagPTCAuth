@@ -470,7 +470,7 @@
             if (submitAttempts >= 2) return;
             loginSubmitted = true;
             submitAttempts += 1;
-            void sim.humanDelay(450, 1300).then(() => fillAndSubmitLogin()).then((ok) => {
+            void sim.humanDelay(250, 700).then(() => fillAndSubmitLogin()).then((ok) => {
               if (!ok) {
                 loginSubmitted = false;
                 return;

@@ -79,6 +79,18 @@ test('typeInto backspaces a typo: Backspace key, deleteContentBackward, no keypr
   assert.strictEqual(dels.length, 2);
 });
 
+test('typeInto adds no wait of its own when a native key lands at once', async () => {
+  const el = fakeEl();
+  const sleeps = [];
+  const native = { typeText: async (ch) => { el.value += ch; return { ok: true }; } };
+  await sim.typeInto(el, 'abc', {
+    sleep: (ms) => { sleeps.push(ms); return Promise.resolve(); },
+    random: () => 0.5, typoChance: 0, pauseChance: 0, charMin: 40, charMax: 140, native,
+  });
+  assert.strictEqual(el.value, 'abc');
+  assert.deepStrictEqual(sleeps, [90, 90, 90]); // one human pause for each key, nothing more
+});
+
 test('typeInto hesitates mid-field when forced', async () => {
   const el = fakeEl();
   const sleeps = [];
@@ -89,7 +101,7 @@ test('typeInto hesitates mid-field when forced', async () => {
     coarse: false,
   });
   assert.strictEqual(el.value, 'ab');
-  assert.ok(sleeps.some((ms) => ms >= 350 && ms <= 1100));
+  assert.ok(sleeps.some((ms) => ms >= 250 && ms <= 700));
 });
 
 test('typeInto returns false without an element', async () => {

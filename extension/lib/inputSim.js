@@ -419,7 +419,7 @@
   }
 
   // Types like a person: per-character key events with human cadence (40–140 ms),
-  // occasional hesitations (350–1100 ms), and an occasional wrong neighbouring key
+  // occasional hesitations (250–700 ms), and an occasional wrong neighbouring key
   // that is noticed and backspaced. On Android with the native hook, the same
   // sequence goes through WebView.dispatchKeyEvent as trusted input.
   async function typeInto(el, text, deps) {
@@ -440,9 +440,10 @@
         if (!res || res.ok !== false) {
           // The key reaches the page through the app's main thread; the first one
           // after focus can take a few hundred ms while the input connection opens.
-          for (let i = 0; i < 6; i++) {
-            await d.sleep(50);
+          // Look before each wait: the pause between keys is added by the caller.
+          for (let i = 0; i <= 20; i++) {
             if ((el.value || '').length > before) return;
+            if (i < 20) await d.sleep(15);
           }
         }
         viaNative = false;
@@ -468,7 +469,7 @@
       }
       await put(ch);
       expected += ch;
-      if (d.random() < d.pauseChance) await humanDelay(350, 1100, d);
+      if (d.random() < d.pauseChance) await humanDelay(250, 700, d);
       else await humanDelay(d.charMin || 40, d.charMax || 140, d);
     }
     // Last guard: a wrong value is a failed login, so set it right if it drifted.
@@ -568,7 +569,7 @@
   // is a tap or typed input.
   async function focusField(el, d) {
     if (!(await tap(el, d))) return false;
-    await humanDelay(150, 500, d);
+    await humanDelay(100, 300, d);
     const doc = el.ownerDocument;
     // A native tap can miss focus on some WebViews; focus the field so the keys
     // land in it instead of the previous element.
@@ -588,19 +589,19 @@
       // Email step only: fill and submit, then wait for the password step.
       if (!(await focusField(email, d))) return false;
       await typeInto(email, username, d);
-      await humanDelay(500, 1500, d);
+      await humanDelay(300, 900, d);
       if (!(await submitForm(formOf(email), d))) return false;
       passwordEl = await waitFor(() => findPassword(doc), 10000, d);
       if (!passwordEl) return false;
-      await humanDelay(300, 900, d);
+      await humanDelay(200, 600, d);
     } else {
       if (!(await focusField(email, d))) return false;
       await typeInto(email, username, d);
-      await humanDelay(300, 900, d);
+      await humanDelay(200, 600, d);
     }
     if (!(await focusField(passwordEl, d))) return false;
     await typeInto(passwordEl, password, d);
-    await humanDelay(500, 1500, d);
+    await humanDelay(300, 900, d);
     return submitForm(formOf(passwordEl) || formOf(email), d);
   }
 
