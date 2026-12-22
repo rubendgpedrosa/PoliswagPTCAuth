@@ -141,6 +141,49 @@
     return url.pathname.includes('hcaptcha.html');
   }
 
+  // Imperva's activation script/resource lives on the login origin at
+  // /_Incapsula_Resource (case-insensitive). Workers only ever load that exact
+  // same-origin path; anything else is refused so a page cannot make us inject an
+  // arbitrary script or follow a redirect to another host.
+  function normalizeImpervaResourceUrl(rawUrl, baseUrl) {
+    if (typeof rawUrl !== 'string') return '';
+    const candidate = rawUrl.trim().replace(/&amp;/g, '&');
+    if (!candidate || candidate.length > 1200) return '';
+    let parsed;
+    try {
+      parsed = new URL(candidate, baseUrl || 'https://access.pokemon.com/');
+    } catch {
+      return '';
+    }
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.hostname.toLowerCase() !== 'access.pokemon.com') return '';
+    if (parsed.username || parsed.password) return '';
+    const path = parsed.pathname.toLowerCase();
+    if (path !== '/_incapsula_resource' && !path.startsWith('/_incapsula_resource/')) return '';
+    return parsed.href;
+  }
+
+  function isImpervaResourceUrl(rawUrl, baseUrl) {
+    return normalizeImpervaResourceUrl(rawUrl, baseUrl) !== '';
+  }
+
+  // Finds the first same-origin /_Incapsula_Resource reference in page HTML (for
+  // example a script src or an inline string). Returns the absolute URL or ''.
+  function findImpervaResource(html, baseUrl) {
+    if (typeof html !== 'string' || html.length === 0) return '';
+    const re = /(?:https?:\/\/[^\s"'<>]+)?\/_incapsula_resource(?:\?[^"'\s<>]*)?/ig;
+    let match;
+    let seen = 0;
+    while ((match = re.exec(html)) && seen < 5) {
+      seen += 1;
+      let candidate = match[0].replace(/&amp;/g, '&').replace(/[),;]+$/, '');
+      if (candidate.startsWith('//')) candidate = `https:${candidate}`;
+      const url = normalizeImpervaResourceUrl(candidate, baseUrl);
+      if (url) return url;
+    }
+    return '';
+  }
+
   // A short, value-free summary of an unrecognized or failed page for worker logs.
   // Never includes form field values, cookies, or query strings.
   function describePage(html, visibleText) {
@@ -237,6 +280,7 @@
   const api = {
     extractLoginCode, classifyPage, createStuckDetector, isLoadFailure, isHCaptchaRequest, describePage,
     parseImpervaError, isRetryableImpervaError,
+    normalizeImpervaResourceUrl, isImpervaResourceUrl, findImpervaResource,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;

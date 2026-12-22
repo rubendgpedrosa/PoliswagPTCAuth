@@ -17,6 +17,8 @@ server/server
 # OS/editor noise
 .DS_Store
 .vscode/
+__pycache__/
+*.pyc
 
 # Local TLS material for the wss listener — never commit private keys
 server/certs/

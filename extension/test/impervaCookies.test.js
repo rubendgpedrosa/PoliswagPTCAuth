@@ -71,3 +71,16 @@ test('jar routes are separate', () => {
   assert.deepStrictEqual(empty.cookies, []);
   assert.deepStrictEqual(empty.storage, {});
 });
+
+test('jar reports whether a route has a fresh entry without consuming it', () => {
+  const jar = ic.createJar();
+  assert.strictEqual(jar.hasFresh('route', 0), false);
+  jar.record('route', true, COOKIES, STORAGE, 0);
+  assert.strictEqual(jar.hasFresh('route', 1), true);
+  assert.strictEqual(jar.take('route', 1).cookies.length, 5);
+  assert.strictEqual(jar.hasFresh('route', ic.MAX_AGE_MS + 1), false);
+  assert.strictEqual(jar.hasFresh('other', 1), false);
+  const expiring = [{ ...COOKIES[0], expirationDate: 1 }];
+  jar.record('exp', true, expiring, {}, 0);
+  assert.strictEqual(jar.hasFresh('exp', 5000), false);
+});

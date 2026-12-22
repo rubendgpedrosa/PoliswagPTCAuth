@@ -14,7 +14,7 @@
     if (!i.isFirefox && i.trustedInput && !i.canTrustInput) {
       warnings.push('trusted input is on but chrome.debugger is unavailable; page events will be used');
     }
-    if (!i.isFirefox && !i.trustedInput && !i.manualLogin) {
+    if (!i.isFirefox && !i.trustedInput && !i.osInput && !i.manualLogin) {
       warnings.push('trusted input is off; page-event input is synthetic (isTrusted=false)');
     }
     if (i.ua && /Android WebView|;\s*wv\b|Version\/4\.0| Build\//.test(i.ua)) {
@@ -27,6 +27,7 @@
     const i = info || {};
     return `engine ${i.isFirefox ? 'firefox' : 'chromium'}, incognito ${i.incognitoMode ? 'on' : 'off'}, `
       + `trusted input ${i.trustedInput ? 'on' : 'off'}, manual ${i.manualLogin ? 'on' : 'off'}, `
+      + `os input ${i.osInput ? 'on' : 'off'}, persistent profile ${i.persistentProfile ? 'on' : 'off'}, `
       + `cookies reuse ${i.reuseImpervaCookies ? 'on' : 'off'}`;
   }
 

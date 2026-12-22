@@ -109,6 +109,15 @@
           byRoute.set(route, { cookies: picked, storage: keptStorage, savedAt: now, uses: 0 });
         }
       },
+      /** True when this route has a non-expired entry that has uses left. */
+      hasFresh(route, now = Date.now()) {
+        const entry = byRoute.get(route);
+        if (!entry) return false;
+        if (now - entry.savedAt > MAX_AGE_MS || entry.uses >= MAX_USES) return false;
+        return entry.cookies.some((cookie) =>
+          typeof cookie.expirationDate !== 'number' || cookie.expirationDate * 1000 > now
+        );
+      },
       clear() { byRoute.clear(); },
     };
   }

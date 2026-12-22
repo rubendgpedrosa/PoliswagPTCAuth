@@ -132,27 +132,53 @@ storage or cache from earlier logins. Allow the extension in incognito first
 clears the PTC site's data in the normal profile before each login instead. The
 extension runs one login at a time. For parallel logins, use the Android app.
 
-In **Settings → Input** the extension has three options:
+In **Settings → Input** the extension has seven options:
 
 - **Trusted input** (Chrome, Edge, Brave; on by default): sends clicks and keystrokes through
   `chrome.debugger` so the page sees trusted, human-timed input. The browser shows a
   debugging infobar while a login runs. It never enables the CDP `Runtime`/`Console`
   domains, which modern bot checks probe for. Without it, page-event input is synthetic.
+- **OS-level input (Linux prototype, off by default)**: sends clicks and keystrokes
+  through an optional native-messaging host using `/dev/uinput`, so input has real
+  screen coordinates and no CDP input commands. It needs Python 3, a graphical
+  session, `/dev/uinput` write access and a one-time install step; see
+  [`extension/native/linux/README.md`](extension/native/linux/README.md). The login
+  window must stay focused. If the host is missing, unavailable or refuses an
+  input, the extension logs why and falls back to trusted input when it is on.
+  Route timezone/locale hints and saved `reese84` storage still use the debugger
+  when needed. This option is disabled in Firefox/Zen.
 - **Manual login**: opens the login window for a person to type the credentials.
   Recommended for Firefox/Zen, which cannot send trusted input, or when comparing a
   human login with an automated one.
+- **Persistent profile (normal window, off by default)**: opens logins in the normal,
+  non-incognito browser profile instead of a private window. PTC cookies are cleared
+  before and after each login and Imperva state still travels per route, but page
+  storage, cache and the shared browser profile persist, so accounts can be linked by
+  the shared profile. Use for a single account only.
 - **Reuse bot-check cookies** (on by default): after a successful login, keeps Imperva's
   bot-check cookies (`visid_incap_*`, `incap_ses_*`, `nlbi_*`, `reese84`, `___utmvc`,
   `x-d-token`) and the page's `localStorage["reese84"]` sensor token for that route, and
   restores them on the next login through the same route. The storage token is written
   before page scripts run via the debugger (Chrome/Edge/Brave). PTC session cookies and
   account data are never kept.
+- **Activate Imperva resource (experimental, off by default)**: on an Error 15 page
+  that references `/_Incapsula_Resource`, asks the page to load that same-origin script
+  once before the single Error 15 reload. The page must reference the resource; the
+  worker never invents a URL or loads another host. Leave it off unless a live PTC test
+  confirms the resource is served.
+- **Warm bot-check cookies in the background (off by default)**: while no login is
+  running, opens a private background window through the next non-rotating route and
+  loads the login site to pre-fill the per-route Imperva cookie and `reese84` storage
+  jar. It uses proxy traffic while Dragonite is idle, needs the extension allowed in
+  incognito, cancels immediately when a login arrives, and rests a route for 5 minutes
+  after a failed warm.
 
 The extension logs a **browser check** line at start, compares the HTTP User-Agent
 and Client Hints headers against the page's JavaScript fingerprint, compares page
 values with a Web Worker (navigator, locale, timezone), checks `Accept-Language`
 against `navigator.language`, checks window/screen geometry and route timezone/locale
-hints, and logs whether trusted input fell back to page events. Failed jobs write a
+hints, and logs whether OS input or trusted input was used and whether either fell
+back to page events. Failed jobs write a
 sanitized page summary (title, visible-text slice, field flags; never field values).
 When an Imperva block page carries an `edet=` code, the log names it (for example
 Error 15 general bot protection, 16 permanent IP block, 17 rate limited, 12 captcha).

@@ -21,3 +21,7 @@ test('content scripts stay isolated and limited to the PTC login origin', () => 
     assert.notStrictEqual(script.all_frames, true);
   }
 });
+
+test('manifest grants nativeMessaging for the optional OS input host', () => {
+  assert.ok(manifest.permissions.includes('nativeMessaging'));
+});

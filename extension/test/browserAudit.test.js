@@ -35,4 +35,18 @@ test('describe names the relevant settings', () => {
   assert.match(line, /firefox/);
   assert.match(line, /manual on/);
   assert.match(line, /cookies reuse on/);
+  assert.match(line, /os input off/);
+  assert.match(line, /persistent profile off/);
+});
+
+test('OS-level input counts as trusted and does not warn when CDP input is off', () => {
+  assert.deepStrictEqual(audit.audit({
+    webdriver: false,
+    isFirefox: false,
+    canTrustInput: true,
+    trustedInput: false,
+    osInput: true,
+    manualLogin: false,
+    ua: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0 Safari/537.36',
+  }), []);
 });

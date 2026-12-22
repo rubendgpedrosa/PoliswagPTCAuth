@@ -12,7 +12,7 @@ const sim = self.inputSim;
 function nativeRpc(payload) {
   return new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage({ type: 'native', ...payload }, (resp) => {
+      chrome.runtime.sendMessage({ type: 'native', ...payload, geometry: nativeGeometry() }, (resp) => {
         void chrome.runtime.lastError;
         resolve(resp || { ok: false });
       });
@@ -20,6 +20,26 @@ function nativeRpc(payload) {
       resolve({ ok: false });
     }
   });
+}
+
+function nativeGeometry() {
+  try {
+    return {
+      screenX: window.screenX,
+      screenY: window.screenY,
+      outerWidth: window.outerWidth,
+      outerHeight: window.outerHeight,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      screenWidth: window.screen.width,
+      screenHeight: window.screen.height,
+      dpr: window.devicePixelRatio || 1,
+      focused: typeof document.hasFocus === 'function' ? document.hasFocus() : false,
+      visibility: document.visibilityState || '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 function enableNativeInput() {
@@ -95,6 +115,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     stuck.cancel();
     return false;
   }
+  if (msg.type === 'imperva-activate') {
+    let ok = false;
+    try {
+      const url = self.pageLogic && self.pageLogic.normalizeImpervaResourceUrl
+        ? self.pageLogic.normalizeImpervaResourceUrl(msg.url, location.href)
+        : '';
+      if (url) {
+        // Load the same-origin Imperva script once in the page, then remove the tag
+        // right away so it leaves no lasting DOM marker.
+        const script = document.createElement('script');
+        script.src = url;
+        script.async = true;
+        const cleanup = () => { try { script.remove(); } catch {} };
+        script.addEventListener('load', cleanup, { once: true });
+        script.addEventListener('error', cleanup, { once: true });
+        (document.head || document.documentElement).appendChild(script);
+        setTimeout(cleanup, 5000);
+        ok = true;
+      }
+    } catch {}
+    sendResponse({ ok });
+    return false;
+  }
   return false;
 });
 
@@ -120,11 +163,13 @@ let impervaReloadTimer = null;
 // redirect and finishes the job with the code.
 // evaluate() waits for the answer, so the form is never typed into before it arrives.
 let manual = false;
+let warmingMode = false;
 const modeKnown = new Promise((resolve) => {
   try {
     chrome.runtime.sendMessage({ type: 'job-mode' }, (resp) => {
       void chrome.runtime.lastError;
       manual = !!(resp && resp.manual);
+      warmingMode = !!(resp && resp.warming);
       resolve();
     });
   } catch {
@@ -197,11 +242,19 @@ function requestImpervaRetry(imperva) {
   };
   // If the control tab cannot schedule the reload, do not hang the job.
   impervaReloadTimer = setTimeout(fail, 8000);
+  let resource = '';
+  try {
+    const html = document.documentElement ? document.documentElement.outerHTML : '';
+    resource = self.pageLogic && self.pageLogic.findImpervaResource
+      ? self.pageLogic.findImpervaResource(html, location.href)
+      : '';
+  } catch {}
   try {
     chrome.runtime.sendMessage({
       type: 'imperva-js-check',
       code: imperva.code,
       reason: imperva.reason,
+      resource,
     }, (resp) => {
       void chrome.runtime.lastError;
       if (resp && resp.retry) return;
@@ -460,6 +513,12 @@ async function evaluate() {
   evaluateRunning = true;
   try {
     await modeKnown;
+    if (warmingMode) {
+      // A background warming tab only contributes its reese84 storage to the jar;
+      // it never interacts with the login form or asks for credentials.
+      reportStorageState();
+      return;
+    }
     if (!manual && !credentials) {
       credentials = await getCredentials();
       if (!credentials) {

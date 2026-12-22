@@ -183,6 +183,41 @@ test('isHCaptchaRequest matches only the hCaptcha frame document', () => {
   assert.strictEqual(pageLogic.isHCaptchaRequest(null), false);
 });
 
+test('Imperva resource URLs must stay on the PTC login origin and exact resource path', () => {
+  assert.strictEqual(
+    pageLogic.normalizeImpervaResourceUrl('/_Incapsula_Resource?SWCGHOEL=abc&amp;x=1', 'https://access.pokemon.com/login'),
+    'https://access.pokemon.com/_Incapsula_Resource?SWCGHOEL=abc&x=1',
+  );
+  assert.strictEqual(
+    pageLogic.isImpervaResourceUrl('https://access.pokemon.com/_incapsula_resource', 'https://access.pokemon.com/'),
+    true,
+  );
+  for (const bad of [
+    'http://access.pokemon.com/_Incapsula_Resource',
+    'https://evil.example/_Incapsula_Resource',
+    'https://access.pokemon.com/other/_Incapsula_Resource',
+    'https://user:pass@access.pokemon.com/_Incapsula_Resource',
+    '/_Incapsula_Resource/../../other',
+    '',
+  ]) {
+    assert.strictEqual(pageLogic.isImpervaResourceUrl(bad, 'https://access.pokemon.com/'), false, bad);
+  }
+});
+
+test('findImpervaResource finds a same-origin resource reference in HTML', () => {
+  const html = '<div>blocked</div><script src="/_Incapsula_Resource?SWCGHOEL=abc&amp;d=access.pokemon.com"></script>';
+  assert.strictEqual(
+    pageLogic.findImpervaResource(html, 'https://access.pokemon.com/login'),
+    'https://access.pokemon.com/_Incapsula_Resource?SWCGHOEL=abc&d=access.pokemon.com',
+  );
+  assert.strictEqual(
+    pageLogic.findImpervaResource('<script src="https://evil.example/_Incapsula_Resource"></script>', 'https://access.pokemon.com/'),
+    '',
+  );
+  assert.strictEqual(pageLogic.findImpervaResource('<html>no resource</html>', 'https://access.pokemon.com/'), '');
+  assert.strictEqual(pageLogic.findImpervaResource('', 'https://access.pokemon.com/'), '');
+});
+
 test('parseImpervaError reads edet codes from page text, HTML, or the URL', () => {
   assert.deepStrictEqual(pageLogic.parseImpervaError('', 'https://access.pokemon.com/?edet=15&x=1', ''),
     { code: '15', reason: 'general bot protection', category: 'blocked' });

@@ -68,6 +68,10 @@ class WebViewJobRunner(
     private val reuseImpervaCookies: Boolean = false,
     /** Leave the login form to a person, as the extension's manual login does. */
     private val manualLogin: Boolean = false,
+    /** Opt-in: show the background overlay full screen instead of a clipped 1x1 window. */
+    private val fullScreenLoginWindow: Boolean = false,
+    /** Opt-in: keep WebView page storage/cache between logins (single-account use). */
+    private val persistentProfile: Boolean = false,
     private val onResult: (result: JobResult) -> Unit,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
     private val onStateChange: (jobId: String, state: String) -> Unit,
@@ -224,6 +228,13 @@ class WebViewJobRunner(
         val dm = appContext.resources.displayMetrics
         pageWidth = if (dm.widthPixels > 0) dm.widthPixels else 1080
         pageHeight = if (dm.heightPixels > 0) dm.heightPixels else 1920
+        if (fullScreenLoginWindow) {
+            if (Settings.canDrawOverlays(appContext)) {
+                onLog("job ${Protocol.shortId(job.id)} — full-screen login window on (non-focusable overlay)")
+            } else {
+                onLog("job ${Protocol.shortId(job.id)} — full-screen login window needs \"Display over other apps\"; using the in-memory layout")
+            }
+        }
         placeOffScreen(wv)
 
         val settings = wv.settings
@@ -551,24 +562,28 @@ class WebViewJobRunner(
 
         mainHandler.postDelayed(timeoutRunnable, localTimeoutMs)
 
-        // Every login starts with a clean profile: no cookie, web storage, cache,
-        // history or form data may survive from the previous login, or the next
-        // account could be seen as the previous one (or as the same visitor by the
-        // bot check). The wipe finishes before the page loads.
+        // Every login starts with a clean profile by default: no cookie, web storage,
+        // cache, history or form data may survive from the previous login, or the next
+        // account could be seen as the previous one. The opt-in persistent profile
+        // keeps page storage/cache/history but still clears cookies before each login.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         // A current Chrome blocks third-party cookies by default; match that.
         cookieManager.setAcceptThirdPartyCookies(wv, false)
-        try {
-            wv.clearHistory()
-            wv.clearFormData()
-            val db = WebViewDatabase.getInstance(appContext)
-            db.clearFormData()
-            db.clearHttpAuthUsernamePassword()
-        } catch (_: Exception) {
+        if (persistentProfile) {
+            onLog("job ${Protocol.shortId(job.id)} — persistent profile: keeping page storage and cache; PTC cookies are still cleared")
+        } else {
+            try {
+                wv.clearHistory()
+                wv.clearFormData()
+                val db = WebViewDatabase.getInstance(appContext)
+                db.clearFormData()
+                db.clearHttpAuthUsernamePassword()
+            } catch (_: Exception) {
+            }
+            WebStorage.getInstance().deleteAllData()
+            wv.clearCache(true)
         }
-        WebStorage.getInstance().deleteAllData()
-        wv.clearCache(true)
         cookieManager.removeAllCookies {
             if (reuseImpervaCookies) {
                 val state = restoredImpervaState
@@ -625,12 +640,13 @@ class WebViewJobRunner(
         if (overlayHost == null && Settings.canDrawOverlays(appContext)) {
             try {
                 val host = FrameLayout(appContext)
-                // Debug builds can show the login page full screen, so a person can watch
-                // it: adb shell settings put global poliswag_visible_login 1. Off by
-                // default, so it never covers the game on a scanning phone.
-                val visible = appContext.applicationInfo.flags and
+                // The opt-in setting (or a debug build's poliswag_visible_login global)
+                // shows the login page full screen. The default stays a 1x1 window so it
+                // never covers the game on a scanning phone.
+                val debugVisible = appContext.applicationInfo.flags and
                     android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
                     Settings.Global.getString(appContext.contentResolver, "poliswag_visible_login") == "1"
+                val visible = LoginWindow.useFullScreen(fullScreenLoginWindow, debugVisible)
                 val size = if (visible) WindowManager.LayoutParams.MATCH_PARENT else 1
                 val params = WindowManager.LayoutParams(
                     size,

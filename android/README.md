@@ -69,6 +69,16 @@ go through the phone's own connection.
   the app that you use. The login page then operates like a page in a normal, open
   browser. This can decrease the number of bot checks. Without the permission, the
   app also works, but the page is fully hidden.
+- **Full-screen login window.** In Settings, **Full-screen login window** shows the
+  background login page full screen instead of the 1-pixel window. It needs "Display
+  over other apps"; the overlay is visible but not focusable or touchable, so it
+  covers other apps while a login runs without taking your input. For captchas and
+  manual login the app still opens its normal login screen. Off by default.
+- **Persistent profile.** In Settings, **Persistent profile** keeps WebView page
+  storage, cache and history between logins. Cookies are still cleared before each
+  login and the per-route Imperva cookie/`reese84` jar is still restored, but the
+  shared WebView profile can link accounts; use it for a single account only. Off by
+  default.
 - **Browser check.** When a job starts, the event log names the Android System
   WebView version and whether the page looks like Chrome (User-Agent, Client Hints,
   `navigator.webdriver`, visible automation names, page visibility, screen/window
@@ -85,11 +95,12 @@ go through the phone's own connection.
   from `window` after capture. Small compatibility patches cover missing
   `window.chrome`, hidden/focused document state, and `navigator.webdriver`.
   Failed jobs log a value-free page summary (title, visible text slice, field flags).
-- **A clean profile for every login.** Before each login, the app deletes the
-  browser's cookies, saved site data, cache, history and form data. It also turns
+- **A clean profile for every login by default.** Before each login, the app deletes
+  the browser's cookies, saved site data, cache, history and form data. It also turns
   third-party cookies off, like a current Chrome does. One account can therefore
   not sign in as a different account. PTC's bot check always sees a first-time
-  visitor. It does not see a device that logged in many accounts.
+  visitor. With **Persistent profile** on, page storage and cache are kept instead
+  (cookies are still cleared); see above.
 - **Manual login.** Turn on **Manual login** in Settings to leave the login form to a
   person. The app opens its login screen and notification; type the credentials
   yourself. It is the most natural option for a route with frequent bot checks.

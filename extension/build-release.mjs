@@ -1,7 +1,7 @@
 // Builds the release extension zip payload into ../dist/extension: copies the
 // unpacked extension without tests/build files and minifies every JavaScript file
 // in place. Source files stay readable in the repository.
-import { readdir, readFile, writeFile, mkdir, rm, stat } from 'node:fs/promises';
+import { chmod, readdir, readFile, writeFile, mkdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { transform } from 'esbuild';
@@ -26,6 +26,7 @@ async function copyTree(srcDir, dstDir, rel = '') {
   await mkdir(dstDir, { recursive: true });
   for (const entry of entries) {
     if (rel === '' && EXCLUDED.has(entry.name)) continue;
+    if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue;
     const src = path.join(srcDir, entry.name);
     const dst = path.join(dstDir, entry.name);
     if (entry.isDirectory()) {
@@ -37,7 +38,10 @@ async function copyTree(srcDir, dstDir, rel = '') {
         await writeFile(dst, result.code, 'utf8');
       } else {
         const data = await readFile(src);
-        await writeFile(dst, data);
+        const info = await stat(src);
+        const mode = info.mode & 0o777;
+        await writeFile(dst, data, { mode });
+        await chmod(dst, mode);
       }
     }
   }

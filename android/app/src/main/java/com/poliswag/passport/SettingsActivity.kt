@@ -47,6 +47,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var runningNote: TextView
     private lateinit var reuseSwitch: Switch
     private lateinit var manualSwitch: Switch
+    private lateinit var fullScreenSwitch: Switch
+    private lateinit var persistentSwitch: Switch
 
     private lateinit var batteryRow: LinearLayout
     private lateinit var batteryValue: TextView
@@ -267,6 +269,42 @@ class SettingsActivity : AppCompatActivity() {
         }
         manualRow.addView(manualSwitch)
         loginPanel.addView(manualRow)
+        loginPanel.addView(Ui.rowDivider(this))
+
+        val fullScreenRow = Ui.row(this)
+        fullScreenRow.addView(Ui.rowLabel(this, "Full-screen login window").apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = false
+            maxLines = 2
+        })
+        fullScreenSwitch = Switch(this).apply {
+            isChecked = prefs.fullScreenLoginWindow
+            setThumbResource(R.drawable.switch_thumb)
+            setTrackResource(R.drawable.switch_track)
+            switchMinWidth = dp(44)
+            showText = false
+            setOnCheckedChangeListener { _, checked -> prefs.fullScreenLoginWindow = checked }
+        }
+        fullScreenRow.addView(fullScreenSwitch)
+        loginPanel.addView(fullScreenRow)
+        loginPanel.addView(Ui.rowDivider(this))
+
+        val persistentRow = Ui.row(this)
+        persistentRow.addView(Ui.rowLabel(this, "Persistent profile").apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            isSingleLine = false
+            maxLines = 2
+        })
+        persistentSwitch = Switch(this).apply {
+            isChecked = prefs.persistentProfile
+            setThumbResource(R.drawable.switch_thumb)
+            setTrackResource(R.drawable.switch_track)
+            switchMinWidth = dp(44)
+            showText = false
+            setOnCheckedChangeListener { _, checked -> prefs.persistentProfile = checked }
+        }
+        persistentRow.addView(persistentSwitch)
+        loginPanel.addView(persistentRow)
 
         memoryNote = TextView(this).apply {
             textSize = Ui.TEXT_LABEL
@@ -364,6 +402,8 @@ class SettingsActivity : AppCompatActivity() {
         workerIdValue.text = prefs.workerId
         reuseSwitch.isChecked = prefs.reuseImpervaCookies
         manualSwitch.isChecked = prefs.manualLogin
+        fullScreenSwitch.isChecked = prefs.fullScreenLoginWindow
+        persistentSwitch.isChecked = prefs.persistentProfile
         updateMemoryNote()
         refreshDeviceRows()
         applyEnabled()
@@ -382,6 +422,10 @@ class SettingsActivity : AppCompatActivity() {
         reuseSwitch.alpha = if (editable) 1f else 0.55f
         manualSwitch.isEnabled = editable
         manualSwitch.alpha = if (editable) 1f else 0.55f
+        fullScreenSwitch.isEnabled = editable
+        fullScreenSwitch.alpha = if (editable) 1f else 0.55f
+        persistentSwitch.isEnabled = editable
+        persistentSwitch.alpha = if (editable) 1f else 0.55f
     }
 
     private fun refreshDeviceRows() {
