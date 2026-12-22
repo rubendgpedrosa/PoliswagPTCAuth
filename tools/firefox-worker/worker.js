@@ -1036,7 +1036,6 @@ async function handleJob(job) {
 
       if (lastBlocked) {
         const imperva = pageLogic.parseImpervaError(snapshot.html, snapshot.url, snapshot.text);
-        // A bad account says nothing about the proxy: do not rest it.
         const accountRefused = !imperva && pageLogic.isPtcRefusal(lastBlocked.status, lastBlocked.headers);
         const reason = accountRefused
           ? 'refused by the PTC login (HTTP 403): check the account'
@@ -1047,7 +1046,7 @@ async function handleJob(job) {
         log(`job ${shortId(job.id)} — HTTP ${lastBlocked.status} page=${lastBlocked.url}`
           + ` headers=${JSON.stringify(lastBlocked.headers)} text=${JSON.stringify(blockText)}`);
         sendResult(jobCtx, {
-          status: 'ERROR', reason, category: accountRefused ? 'error' : 'blocked', route_failed: !accountRefused,
+          status: 'ERROR', reason, category: accountRefused ? 'route_failed' : 'blocked', route_failed: true,
         }, engine);
         return;
       }

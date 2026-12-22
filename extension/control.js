@@ -2248,7 +2248,6 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
           ? imperva.code === '15'
           : /error 15|blocked by our security service/i.test(text || '');
         const edgeChallenge = /main-iframe|_incapsula_resource|content="noindex, nofollow"/i.test(text || '');
-        // A bad account says nothing about the proxy: do not rest it.
         const accountRefused = !imperva && !edgeChallenge && pageLogic.isPtcRefusal(code, picked);
         const reason = accountRefused
           ? 'refused by the PTC login (HTTP 403): check the account'
@@ -2259,7 +2258,7 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
             : edgeChallenge
               ? 'blocked by Imperva (challenge page): this IP is refused before the login'
               : `blocked by the bot check (HTTP ${code})`;
-        finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: !accountRefused });
+        finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: true });
       });
     }
   }, { urls: ['https://access.pokemon.com/*'] }, ['responseHeaders', ...EXTRA_HEADERS]);

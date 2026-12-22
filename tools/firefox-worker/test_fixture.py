@@ -6,7 +6,7 @@ checkbox + lazy Allow button -> pokemongo:// login code) and a mock helper
 WebSocket server, runs the worker headless, and checks the reported result.
 
 Two more cases run at the same time: PTC refuses the account with HTTP 403 (the
-proxy must not rest), and a captcha before the login form with a --proxy override.
+proxy must rest), and a captcha before the login form with a --proxy override.
 """
 
 import asyncio
@@ -258,7 +258,7 @@ async def run_test(case):
             result
             and result.get("status") == "ERROR"
             and result.get("reason", "").startswith("refused by the PTC login")
-            and not result.get("route_failed")
+            and result.get("route_failed") is True
         )
     else:
         ok = bool(

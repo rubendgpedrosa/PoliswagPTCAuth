@@ -546,10 +546,10 @@ class WebViewJobRunner(
                         .filterKeys { it.lowercase() in setOf("content-type", "content-length", "x-cdn", "x-iinfo", "server") }
                     WorkerState.log("job ${Protocol.shortId(job.id)} — HTTP $code on ${request.method} ${request.url.path} headers: $picked")
                     val reason = Protocol.blockReason(code, errorResponse.responseHeaders.orEmpty())
-                    // A 403 from the PTC login itself (bad account/credentials) is not a
-                    // route failure: resting the phone's only connection would block
-                    // the next valid account. Edge blocks, 429 and 503 still rest it.
-                    val routeFailed = !(code == 403 && reason.startsWith("refused by the PTC login"))
+                    // Every refusal rests the proxy (WorkerService skips rotating ones). Only
+                    // the phone's own connection keeps going after PTC refuses an account:
+                    // a rest there would block the next valid account.
+                    val routeFailed = proxy != null || !reason.startsWith("refused by the PTC login")
                     finishWithResult(
                         Protocol.STATUS_ERROR,
                         null,

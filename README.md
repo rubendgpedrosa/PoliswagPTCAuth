@@ -365,9 +365,10 @@ login site goes through the proxy. The rest of the browser keeps its own connect
 | Firefox, Zen | Each login tab gets its own proxy. Logins run one at a time, like Chrome, so every login starts with a clean profile. |
 | Chrome, Edge, Brave | One proxy setting for the full browser. Thus the extension does one login at a time, each on the next proxy. |
 
-A proxy whose page fails to load rests for 10 minutes before it is tried again;
-when every route is resting, a login fails at once with a clear error instead of
-waiting for the helper's timeout. A job also has a local watchdog, so a lost helper
+A proxy rests for 10 minutes when its page fails to load, or when PTC or its bot check
+refuses the login. A proxy with `ROTATING` before it does not rest. When every route
+is resting, a login fails at once with a clear error instead of waiting for the
+helper's timeout. A job also has a local watchdog, so a lost helper
 connection cannot leave a login tab open or block the next login.
 
 The extension sends only the login site's traffic through the proxy. It does not look

@@ -225,8 +225,9 @@ Examples:
 ### Rest after a failure
 
 A proxy fails when the login page does not load through it. Possible causes: the
-proxy does not work, is too slow, or refuses its username or password. When PTC
-refuses a login, the proxy does not fail.
+proxy does not work, is too slow, or refuses its username or password. A proxy also
+fails when PTC or its bot check refuses the login (HTTP 403, 429 or 503). If PTC
+refuses an account on the phone's own connection, that connection does not rest.
 
 - A failed proxy gets no logins for the set time. The other proxies do its logins.
 - A proxy with `ROTATING` before it does not rest. Its next login gets a new IP
