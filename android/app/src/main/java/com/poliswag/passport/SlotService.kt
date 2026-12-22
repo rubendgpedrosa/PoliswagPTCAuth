@@ -73,6 +73,8 @@ open class SlotService : Service() {
             proxy = SlotMessages.proxyFrom(data),
             reuseImpervaCookies = SlotMessages.reuseCookiesFrom(data),
             manualLogin = SlotMessages.manualFrom(data),
+            fullScreenLoginWindow = SlotMessages.fullScreenFrom(data),
+            persistentProfile = SlotMessages.persistentFrom(data),
             onResult = { result ->
                 if (runner?.job?.id == result.jobId) runner = null
                 reply(SlotMessages.RESULT) { SlotMessages.putResult(this, result) }
@@ -154,14 +156,25 @@ object SlotMessages {
     private const val KEY_ROUTE_FAILED = "route_failed"
     private const val KEY_REUSE_COOKIES = "reuse_imperva_cookies"
     const val KEY_MANUAL = "manual_login"
+    private const val KEY_FULLSCREEN_LOGIN = "fullscreen_login_window"
+    private const val KEY_PERSISTENT_PROFILE = "persistent_profile"
     private const val KEY_ENGINE = "engine"
     private const val KEY_TIMEOUT = "timeout_ms"
     private const val KEY_CHALLENGED = "challenged"
 
-    fun startBundle(job: IncomingMessage.Job, proxy: ProxyEntry?, reuseCookies: Boolean, manualLogin: Boolean) = Bundle().apply {
+    fun startBundle(
+        job: IncomingMessage.Job,
+        proxy: ProxyEntry?,
+        reuseCookies: Boolean,
+        manualLogin: Boolean,
+        fullScreenLoginWindow: Boolean = false,
+        persistentProfile: Boolean = false
+    ) = Bundle().apply {
         putString(KEY_JOB_ID, job.id)
         putBoolean(KEY_REUSE_COOKIES, reuseCookies)
         putBoolean(KEY_MANUAL, manualLogin)
+        putBoolean(KEY_FULLSCREEN_LOGIN, fullScreenLoginWindow)
+        putBoolean(KEY_PERSISTENT_PROFILE, persistentProfile)
         putLong(KEY_TIMEOUT, job.timeoutMs)
         putString(KEY_USERNAME, job.username)
         putString(KEY_PASSWORD, job.password)
@@ -178,6 +191,8 @@ object SlotMessages {
 
     fun reuseCookiesFrom(data: Bundle) = data.getBoolean(KEY_REUSE_COOKIES)
     fun manualFrom(data: Bundle) = data.getBoolean(KEY_MANUAL)
+    fun fullScreenFrom(data: Bundle) = data.getBoolean(KEY_FULLSCREEN_LOGIN, false)
+    fun persistentFrom(data: Bundle) = data.getBoolean(KEY_PERSISTENT_PROFILE, false)
 
     fun cancelBundle(jobId: String) = Bundle().apply { putString(KEY_JOB_ID, jobId) }
 

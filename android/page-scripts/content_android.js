@@ -19,6 +19,11 @@
   let submitAttempts = 0;
   let submitRetryTimer = null;
   let consentClicked = false;
+  let consentRetryTimer = null;
+  let consentRetries = 0;
+  // The page is already on its way out: a second Allow would send the form again.
+  let leaving = false;
+  window.addEventListener('beforeunload', () => { leaving = true; });
   let challengeReported = false;
   let manualReported = false;
   let challengeNoted = false;
@@ -28,11 +33,83 @@
   let observer = null;
   let pollTimer = null;
   let fingerprintSent = false;
+  let lastStorageReported = '';
+  let impervaReloadAsked = false;
 
   function postToHost(payload) {
     try {
       bridge.postMessage(JSON.stringify(payload));
     } catch {}
+  }
+
+  function readImpervaStorage() {
+    try {
+      const value = localStorage.getItem('reese84');
+      if (typeof value === 'string' && value.length > 0) return { reese84: value };
+    } catch {}
+    return {};
+  }
+
+  function reportStorageState() {
+    try {
+      const storage = readImpervaStorage();
+      const json = JSON.stringify(storage);
+      if (json === lastStorageReported) return;
+      lastStorageReported = json;
+      postToHost({ type: 'storage-state', ...storage });
+    } catch {}
+  }
+
+  function collectWorkerFingerprint() {
+    return new Promise((resolve) => {
+      if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      try {
+        const source = `self.onmessage = function () {
+          try {
+            var tz = '', loc = '';
+            try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
+            self.postMessage({
+              ua: navigator.userAgent || '',
+              platform: navigator.platform || '',
+              language: navigator.language || '',
+              languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
+              hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+              timezone: tz,
+              locale: loc
+            });
+          } catch (e) { self.postMessage(null); }
+        };`;
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        const cleanup = () => {
+          try { worker.terminate(); } catch {}
+          try { URL.revokeObjectURL(url); } catch {}
+        };
+        const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
+        worker.onmessage = (ev) => {
+          clearTimeout(timer);
+          cleanup();
+          finish(ev && ev.data ? ev.data : null);
+        };
+        worker.onerror = () => {
+          clearTimeout(timer);
+          cleanup();
+          finish(null);
+        };
+        worker.postMessage('probe');
+      } catch {
+        finish(null);
+      }
+    });
   }
 
   // -- Native input over WebMessage -------------------------------------------------
@@ -146,13 +223,19 @@
       }
     } catch {}
     let timezone = '';
-    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    let locale = '';
+    try {
+      const intl = Intl.DateTimeFormat().resolvedOptions();
+      timezone = intl.timeZone || '';
+      locale = intl.locale || '';
+    } catch {}
     const mq = (query) => {
       try { return typeof matchMedia === 'function' ? matchMedia(query).matches : null; } catch { return null; }
     };
-    const send = (high) => {
+    const send = async (high) => {
       const fullBrands = high && Array.isArray(high.fullVersionList)
         ? high.fullVersionList.map((b) => b.brand).filter(Boolean) : [];
+      const worker = await collectWorkerFingerprint();
       postToHost({
         type: 'fingerprint',
         ua: navigator.userAgent,
@@ -160,6 +243,7 @@
         fullBrands,
         mobile: uaData && typeof uaData.mobile === 'boolean' ? uaData.mobile : null,
         platform: (uaData && uaData.platform) || '',
+        navigatorPlatform: navigator.platform || '',
         model: (high && high.model) || '',
         platformVersion: (high && high.platformVersion) || '',
         architecture: (high && high.architecture) || '',
@@ -172,8 +256,16 @@
         chromeKeys: (window.chrome && typeof window.chrome === 'object')
           ? Object.keys(window.chrome).sort() : [],
         languages: Array.isArray(navigator.languages) ? [...navigator.languages] : [],
+        language: navigator.language || '',
         timezone,
-        screen: { w: screen.width, h: screen.height, dpr: window.devicePixelRatio || 1 },
+        locale,
+        screen: {
+          w: screen.width,
+          h: screen.height,
+          availW: screen.availWidth,
+          availH: screen.availHeight,
+          dpr: window.devicePixelRatio || 1
+        },
         maxTouchPoints: typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0,
         hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
         plugins: navigator.plugins ? navigator.plugins.length : 0,
@@ -186,8 +278,11 @@
         webgl,
         inner: { w: window.innerWidth, h: window.innerHeight },
         outer: { w: window.outerWidth, h: window.outerHeight },
+        screenX: typeof window.screenX === 'number' ? window.screenX : null,
+        screenY: typeof window.screenY === 'number' ? window.screenY : null,
         visibility: document.visibilityState || '',
         focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
+        worker,
       });
     };
     if (uaData && typeof uaData.getHighEntropyValues === 'function') {
@@ -221,6 +316,10 @@
     if (submitRetryTimer !== null) {
       clearTimeout(submitRetryTimer);
       submitRetryTimer = null;
+    }
+    if (consentRetryTimer !== null) {
+      clearTimeout(consentRetryTimer);
+      consentRetryTimer = null;
     }
   }
 
@@ -271,6 +370,17 @@
     }, 6500);
   }
 
+  function armConsentRetry() {
+    if (consentRetryTimer !== null) clearTimeout(consentRetryTimer);
+    consentRetryTimer = setTimeout(() => {
+      consentRetryTimer = null;
+      if (done || leaving || consentRetries >= 2) return;
+      consentRetries += 1;
+      consentClicked = false;
+      evaluate();
+    }, 3500);
+  }
+
   async function evaluate() {
     if (done) return;
     if (!document.documentElement) return;
@@ -291,6 +401,7 @@
 
       const html = document.documentElement.outerHTML;
       const visibleText = document.body ? document.body.innerText : '';
+      reportStorageState();
       const state = classifyPage(html, visibleText);
       if (!manual) {
         if (state === 'unknown' && challengeNoted) stuck.cancel();
@@ -298,6 +409,10 @@
       }
       if (state !== 'challenge' && state !== 'unknown') challengeNoted = false;
       if (state !== 'challenge') challengeReported = false;
+      if (state !== 'consent' && consentRetryTimer !== null) {
+        clearTimeout(consentRetryTimer);
+        consentRetryTimer = null;
+      }
       if (state !== 'login' && submitRetryTimer !== null) {
         clearTimeout(submitRetryTimer);
         submitRetryTimer = null;
@@ -319,9 +434,24 @@
         case 'banned':
           finishWith('BANNED');
           return;
-        case 'blocked':
-          finishWith('ERROR', { reason: 'blocked by bot check', route_failed: true });
+        case 'blocked': {
+          const imperva = typeof self.pageLogic.parseImpervaError === 'function'
+            ? self.pageLogic.parseImpervaError(html, location.href, visibleText)
+            : null;
+          if (imperva && typeof self.pageLogic.isRetryableImpervaError === 'function'
+              && self.pageLogic.isRetryableImpervaError(imperva)) {
+            if (impervaReloadAsked) return;
+            impervaReloadAsked = true;
+            stuck.cancel();
+            postToHost({ type: 'imperva-js-check', code: imperva.code, reason: imperva.reason });
+            return;
+          }
+          const reason = imperva
+            ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`
+            : 'blocked by bot check';
+          finishWith('ERROR', { reason, route_failed: true, imperva });
           return;
+        }
         case 'challenge':
           if (!challengeReported) {
             challengeReported = true;
@@ -340,7 +470,7 @@
             if (submitAttempts >= 2) return;
             loginSubmitted = true;
             submitAttempts += 1;
-            void sim.humanDelay(450, 1300).then(() => fillAndSubmitLogin()).then((ok) => {
+            void sim.humanDelay(250, 700).then(() => fillAndSubmitLogin()).then((ok) => {
               if (!ok) {
                 loginSubmitted = false;
                 return;
@@ -359,7 +489,10 @@
           }
           if (!consentClicked) {
             consentClicked = true;
-            void sim.humanDelay(400, 1200).then(() => clickConsent()).then((ok) => { if (!ok) consentClicked = false; }, () => { consentClicked = false; });
+            void sim.humanDelay(400, 1200).then(() => clickConsent()).then((ok) => {
+              if (!ok) { consentClicked = false; return; }
+              armConsentRetry();
+            }, () => { consentClicked = false; });
           }
           return;
         default:

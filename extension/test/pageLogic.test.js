@@ -183,6 +183,75 @@ test('isHCaptchaRequest matches only the hCaptcha frame document', () => {
   assert.strictEqual(pageLogic.isHCaptchaRequest(null), false);
 });
 
+test('Imperva resource URLs must stay on the PTC login origin and exact resource path', () => {
+  assert.strictEqual(
+    pageLogic.normalizeImpervaResourceUrl('/_Incapsula_Resource?SWCGHOEL=abc&amp;x=1', 'https://access.pokemon.com/login'),
+    'https://access.pokemon.com/_Incapsula_Resource?SWCGHOEL=abc&x=1',
+  );
+  assert.strictEqual(
+    pageLogic.isImpervaResourceUrl('https://access.pokemon.com/_incapsula_resource', 'https://access.pokemon.com/'),
+    true,
+  );
+  for (const bad of [
+    'http://access.pokemon.com/_Incapsula_Resource',
+    'https://evil.example/_Incapsula_Resource',
+    'https://access.pokemon.com/other/_Incapsula_Resource',
+    'https://user:pass@access.pokemon.com/_Incapsula_Resource',
+    '/_Incapsula_Resource/../../other',
+    '',
+  ]) {
+    assert.strictEqual(pageLogic.isImpervaResourceUrl(bad, 'https://access.pokemon.com/'), false, bad);
+  }
+});
+
+test('findImpervaResource finds a same-origin resource reference in HTML', () => {
+  const html = '<div>blocked</div><script src="/_Incapsula_Resource?SWCGHOEL=abc&amp;d=access.pokemon.com"></script>';
+  assert.strictEqual(
+    pageLogic.findImpervaResource(html, 'https://access.pokemon.com/login'),
+    'https://access.pokemon.com/_Incapsula_Resource?SWCGHOEL=abc&d=access.pokemon.com',
+  );
+  assert.strictEqual(
+    pageLogic.findImpervaResource('<script src="https://evil.example/_Incapsula_Resource"></script>', 'https://access.pokemon.com/'),
+    '',
+  );
+  assert.strictEqual(pageLogic.findImpervaResource('<html>no resource</html>', 'https://access.pokemon.com/'), '');
+  assert.strictEqual(pageLogic.findImpervaResource('', 'https://access.pokemon.com/'), '');
+});
+
+test('parseImpervaError reads edet codes from page text, HTML, or the URL', () => {
+  assert.deepStrictEqual(pageLogic.parseImpervaError('', 'https://access.pokemon.com/?edet=15&x=1', ''),
+    { code: '15', reason: 'general bot protection', category: 'blocked' });
+  assert.deepStrictEqual(pageLogic.parseImpervaError('<p>edet=17&amp;foo=1</p>'),
+    { code: '17', reason: 'IP rate-limited', category: 'rate_limited' });
+  assert.deepStrictEqual(pageLogic.parseImpervaError('<html></html>', '', 'edet=16 ...'),
+    { code: '16', reason: 'IP permanently blocked', category: 'blocked' });
+  assert.strictEqual(pageLogic.parseImpervaError('', '', 'edet=8').category, 'proxy');
+  assert.strictEqual(pageLogic.parseImpervaError('', '', 'edet=12').category, 'challenge');
+  assert.deepStrictEqual(pageLogic.parseImpervaError('<html></html>', '', 'Access denied. Error 15'),
+    { code: '15', reason: 'general bot protection', category: 'blocked' });
+  const refused = 'This request was blocked by our security service';
+  assert.strictEqual(pageLogic.parseImpervaError('', '', `Access denied. Error 16. ${refused}`).code, '16');
+  assert.strictEqual(pageLogic.parseImpervaError('', '', `${refused}. Error 17`).code, '17');
+  assert.strictEqual(pageLogic.parseImpervaError('', '', refused).code, '15');
+  assert.strictEqual(pageLogic.parseImpervaError('<p>Sign in</p>', 'https://access.pokemon.com/login', 'Sign in'), null);
+});
+
+test('isPtcRefusal separates a refused account from a blocked IP', () => {
+  const iinfo = '9-123-0 0NNN RT(1 2) q(0 0 0 -1) r(0 0) ';
+  const html = 'text/html; charset=utf-8';
+  assert.strictEqual(pageLogic.isPtcRefusal(403, { 'x-iinfo': iinfo, 'content-type': html }), true);
+  assert.strictEqual(pageLogic.isPtcRefusal(403, { 'x-iinfo': `${iinfo}B15(4,200,0) U18`, 'content-type': 'text/html' }), false);
+  assert.strictEqual(pageLogic.isPtcRefusal(403, { 'content-type': html }), false);
+  assert.strictEqual(pageLogic.isPtcRefusal(429, { 'x-iinfo': iinfo, 'content-type': html }), false);
+});
+
+test('isRetryableImpervaError allows only one JS-check candidate: Error 15', () => {
+  assert.strictEqual(pageLogic.isRetryableImpervaError({ code: '15' }), true);
+  assert.strictEqual(pageLogic.isRetryableImpervaError({ code: '16' }), false);
+  assert.strictEqual(pageLogic.isRetryableImpervaError({ code: '17' }), false);
+  assert.strictEqual(pageLogic.isRetryableImpervaError(null), false);
+});
+
 test('classifyPage recognizes additional invalid-credential wordings', () => {
   assert.strictEqual(classifyPage('<html></html>', 'Incorrect email or password.'), 'invalid');
   assert.strictEqual(classifyPage('<html></html>', 'Invalid password. Try again.'), 'invalid');

@@ -51,6 +51,13 @@ test('optional timezone and locale annotations are parsed', () => {
   assert.throws(() => proxies.parseLine('host:8080 something'));
 });
 
+test('acceptLanguage builds a coherent header and does not repeat a bare language', () => {
+  assert.strictEqual(proxies.acceptLanguage('en-GB'), 'en-GB,en;q=0.9');
+  assert.strictEqual(proxies.acceptLanguage('pt-BR'), 'pt-BR,pt;q=0.9');
+  assert.strictEqual(proxies.acceptLanguage('en'), 'en');
+  assert.strictEqual(proxies.acceptLanguage(''), '');
+});
+
 test('pacScript sends only the PTC site through the proxy', () => {
   const pac = pacScript(parseLine('https://user:secret@[::1]:443'));
   assert.ok(pac.includes('"HTTPS [::1]:443"'));

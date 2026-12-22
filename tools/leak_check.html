@@ -19,7 +19,7 @@
 </head>
 <body>
   <h1>Leak self-check</h1>
-  <p>Open this page in the same browser/profile you use for logins. It checks headers vs JavaScript fingerprint and whether WebRTC exposes an IP. No data leaves the page except the echo and STUN requests you configure.</p>
+  <p>Open this page in the same browser/profile you use for logins (including the private window if you use it). It checks headers vs JavaScript fingerprint, page vs Web Worker values (navigator, locale, timezone), window/screen geometry, and whether WebRTC exposes an IP. No data leaves the page except the echo and STUN requests you configure.</p>
   <label>Helper echo URL
     <input id="echoUrl" type="url" value="http://127.0.0.1:5090/api/v1/echo" />
   </label>

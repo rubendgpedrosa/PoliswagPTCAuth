@@ -10,6 +10,11 @@ const IS_FIREFOX_FAMILY = /\bFirefox\//.test(navigator.userAgent);
 // process, so the page sees isTrusted events. Chrome only (Firefox has no CDP), and
 // the "debugger" permission is optional, asked for when the setting is switched on.
 const CAN_TRUST_INPUT = !IS_FIREFOX_FAMILY && !!chrome.debugger;
+// Optional Linux OS-level input runs in a native messaging host (uinput). It is
+// opt-in and falls back to trusted input (CDP) when the host is unavailable.
+const CAN_OS_INPUT = !IS_FIREFOX_FAMILY
+  && !!(chrome.runtime && typeof chrome.runtime.connectNative === 'function')
+  && typeof osInput !== 'undefined';
 const LOCAL_WS_URLS = IS_FIREFOX_FAMILY
   ? ['wss://127.0.0.1:5443/ws', 'ws://127.0.0.1:5090/ws']
   : ['ws://127.0.0.1:5090/ws', 'wss://127.0.0.1:5443/ws'];
@@ -20,7 +25,8 @@ let wsUrlIdx = 0;
 // (local: true when it is empty). The token is only ever put into the WebSocket URL; it is
 // never logged or shown (the logged/displayed URL is the one without query parameters).
 const settings = {
-  helperUrl: '', workerToken: '', trustedInput: true, manualLogin: false, reuseImpervaCookies: true,
+  helperUrl: '', workerToken: '', trustedInput: true, osInput: false, manualLogin: false, reuseImpervaCookies: true,
+  impervaActivation: false, warmImpervaCookies: false, persistentProfile: false,
 };
 let helper = { ok: true, local: true };
 
@@ -81,8 +87,12 @@ const helperFormEl = document.getElementById('helperForm');
 const helperUrlInputEl = document.getElementById('helperUrlInput');
 const workerTokenInputEl = document.getElementById('workerTokenInput');
 const trustedInputEl = document.getElementById('trustedInput');
+const osInputEl = document.getElementById('osInput');
 const manualLoginEl = document.getElementById('manualLogin');
 const reuseImpervaCookiesEl = document.getElementById('reuseImpervaCookies');
+const impervaActivationEl = document.getElementById('impervaActivation');
+const warmImpervaCookiesEl = document.getElementById('warmImpervaCookies');
+const persistentProfileEl = document.getElementById('persistentProfile');
 const helperSettingsMsgEl = document.getElementById('helperSettingsMsg');
 const helperSettingsWarningEl = document.getElementById('helperSettingsWarning');
 const workerIdEl = document.getElementById('workerId');
@@ -238,10 +248,44 @@ async function clearSiteData() {
   }
 }
 
+// Removes cookies visible to the PTC login origins (PTC session + Imperva), leaving
+// localStorage/cache untouched. Used by the persistent-profile opt-in before and after
+// a job; the Imperva jar restores only the route's bot-check state as needed.
+async function clearPtcCookies() {
+  if (!chrome.cookies || typeof chrome.cookies.getAll !== 'function') return 0;
+  let removed = 0;
+  for (const origin of SITE_ORIGINS) {
+    let cookies = [];
+    try {
+      // The url filter also matches the path, so it misses cookies such as Path=/login;
+      // the domain filter finds those, and the url filter finds parent-domain cookies.
+      cookies = [
+        ...await chrome.cookies.getAll({ url: `${origin}/` }),
+        ...await chrome.cookies.getAll({ domain: new URL(origin).hostname }),
+      ];
+    } catch {
+      continue;
+    }
+    for (const cookie of cookies) {
+      if (!cookie || !cookie.name) continue;
+      try {
+        const details = { url: `${origin}${cookie.path || '/'}`, name: cookie.name };
+        if (cookie.storeId) details.storeId = cookie.storeId;
+        if (await chrome.cookies.remove(details)) removed += 1;
+      } catch {}
+    }
+  }
+  return removed;
+}
+
 // Opens a fresh profile for a login: a private window when allowed, else a normal tab
 // after wiping the site's data. Returns the tab, or null when none could be opened.
-async function openLoginTab(active) {
-  if (incognitoMode) {
+async function openLoginTab(active, profilePlan) {
+  const plan = profilePlan || profileMode.plan({
+    persistentProfile: settings.persistentProfile,
+    incognitoAllowed: incognitoMode,
+  });
+  if (plan.mode === profileMode.MODES.INCOGNITO) {
     const win = await chrome.windows.create({ url: 'about:blank', incognito: true, focused: active });
     const tab = win.tabs && win.tabs[0];
     if (tab) {
@@ -260,15 +304,27 @@ async function openLoginTab(active) {
     }
     return null;
   }
+  if (plan.mode === profileMode.MODES.PERSISTENT) {
+    const win = await chrome.windows.create({ url: 'about:blank', incognito: false, focused: active });
+    const tab = win.tabs && win.tabs[0];
+    if (tab) {
+      if (tab.incognito === undefined) tab.incognito = false;
+      tabWindows.set(tab.id, win.id);
+      return tab;
+    }
+    return null;
+  }
   const tab = await chrome.tabs.create({ url: 'about:blank', active });
   if (tab.incognito === undefined) tab.incognito = false;
   // Without incognito access the tab shares the normal profile: clear the PTC site's
   // data so this login still starts with a fresh profile for the site.
-  try {
-    await clearSiteData();
-  } catch (err) {
-    chrome.tabs.remove(tab.id).catch(() => {});
-    throw err;
+  if (plan.wipeSiteData) {
+    try {
+      await clearSiteData();
+    } catch (err) {
+      chrome.tabs.remove(tab.id).catch(() => {});
+      throw err;
+    }
   }
   return tab;
 }
@@ -314,25 +370,29 @@ function cookieDetailsFor(cookie, storeId) {
 }
 
 async function restoreRouteCookies(tab, route) {
-  if (!settings.reuseImpervaCookies || !impervaJar || !chrome.cookies) return;
-  const kept = impervaJar.take(proxies.routeOf(route));
-  if (kept.length === 0) return;
+  if (!settings.reuseImpervaCookies || !impervaJar || !chrome.cookies) return null;
+  const state = impervaJar.take(proxies.routeOf(route));
+  const hasStorage = Object.keys(state.storage).length > 0;
+  if (state.cookies.length === 0 && !hasStorage) return null;
   const storeId = await cookieStoreForTab(tab.id, tab.incognito === true);
   if (tab.incognito === true && storeId === undefined) {
     warnCookiesOnce('could not find the private cookie store; bot-check cookies were not reused');
-    return;
+    return null;
   }
   let restored = 0;
-  for (const cookie of kept) {
+  for (const cookie of state.cookies) {
     try {
       await chrome.cookies.set(cookieDetailsFor(cookie, storeId));
       restored += 1;
     } catch {}
   }
-  if (restored > 0) log(`restored ${restored} bot-check cookies for ${proxies.label(route)}`);
+  if (restored > 0) {
+    log(`restored ${restored} bot-check cookies for ${proxies.label(route)}`);
+  }
+  return hasStorage ? state.storage : null;
 }
 
-async function saveRouteCookies(tabId, incognito, route, success) {
+async function saveRouteCookies(tabId, incognito, route, success, storage) {
   if (!settings.reuseImpervaCookies || !impervaJar) return;
   if (!chrome.cookies) {
     warnCookiesOnce('cookie reuse needs the extension "cookies" permission; reload the extension to grant it');
@@ -354,8 +414,10 @@ async function saveRouteCookies(tabId, incognito, route, success) {
     if (storeId !== undefined) options.storeId = storeId;
     const cookies = await chrome.cookies.getAll(options);
     const kept = impervaCookies.pickCookies(cookies);
-    impervaJar.record(key, true, kept);
-    if (kept.length > 0) log(`kept ${kept.length} bot-check cookies for ${proxies.label(route)}`);
+    const keptStorage = impervaCookies.pickStorage(storage);
+    impervaJar.record(key, true, kept, keptStorage);
+    const storageNote = Object.keys(keptStorage).length > 0 ? ` and ${Object.keys(keptStorage).join(',')} storage` : '';
+    if (kept.length > 0) log(`kept ${kept.length} bot-check cookies${storageNote} for ${proxies.label(route)}`);
   } catch (err) {
     warnCookiesOnce(`could not read bot-check cookies: ${err && err.message ? err.message : err}`);
     impervaJar.record(key, false, []);
@@ -367,18 +429,239 @@ async function saveRouteCookies(tabId, incognito, route, success) {
 // infobar while it is attached, so it is released as soon as the tab closes.
 const debuggerTabs = new Set();
 const inputFallbackWarned = new Set();
+const osInputLogged = new Set();
+const osInputFallbackWarned = new Set();
 // tabId -> hash of the CSRF token in the form we filled, to compare with the cookie.
 const formTokens = new Map();
 const inputQueues = new Map();
 const pointerPositions = new Map(); // tabId -> last mouse position, for continuous paths
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// -- Optional Linux OS-level input -------------------------------------------
+// Native messaging host (native/linux/poliswag_os_input_host.py) injects real
+// pointer/key events through /dev/uinput. The host is opt-in; if it is missing,
+// disconnects or refuses an input, handleNativeInput falls back to CDP trusted
+// input (when enabled) or the content script's page-event fallback.
+const osInputHost = {
+  port: null,
+  ready: false,
+  info: null,
+  seq: 0,
+  pending: new Map(),
+  waiters: new Set(),
+  handshakeTimer: null,
+  lastError: '',
+};
+
+function osFallbackDescription() {
+  if (settings.trustedInput && CAN_TRUST_INPUT) return 'falling back to trusted input via debugger';
+  if (settings.manualLogin) return 'manual login is unchanged';
+  return 'page-event fallback is detectable (isTrusted=false)';
+}
+
+function settleOsWaiters(ok) {
+  const waiters = [...osInputHost.waiters];
+  osInputHost.waiters.clear();
+  for (const finish of waiters) finish(ok);
+}
+
+function failOsInputHost(port, reason) {
+  if (osInputHost.port !== port) return;
+  const wasReady = osInputHost.ready;
+  if (osInputHost.handshakeTimer) {
+    clearTimeout(osInputHost.handshakeTimer);
+    osInputHost.handshakeTimer = null;
+  }
+  osInputHost.port = null;
+  osInputHost.ready = false;
+  osInputHost.info = null;
+  osInputHost.lastError = reason || 'unavailable';
+  // A command already in flight may have been applied by the host; mark it
+  // uncertain so the caller fails the job instead of replaying it over CDP.
+  const pending = [...osInputHost.pending.values()];
+  osInputHost.pending.clear();
+  for (const done of pending) {
+    done({ ok: false, applied: 1, error: 'OS input host disconnected mid-command' });
+  }
+  settleOsWaiters(false);
+  try { port.disconnect(); } catch {}
+  if (settings.osInput) {
+    log(`OS input host ${wasReady ? 'disconnected' : 'unavailable'}: ${osInputHost.lastError}; ${osFallbackDescription()}`);
+  }
+}
+
+function connectOsInputHost() {
+  if (!settings.osInput || !CAN_OS_INPUT) return;
+  if (osInputHost.port) return;
+  let port;
+  try {
+    port = chrome.runtime.connectNative(osInput.HOST_NAME);
+  } catch (err) {
+    osInputHost.lastError = err && err.message ? err.message : String(err);
+    settleOsWaiters(false);
+    log(`OS input host unavailable: ${osInputHost.lastError}; ${osFallbackDescription()}`);
+    return;
+  }
+  osInputHost.port = port;
+  osInputHost.ready = false;
+  osInputHost.info = null;
+  osInputHost.lastError = '';
+  osInputHost.handshakeTimer = setTimeout(() => {
+    if (osInputHost.port !== port) return;
+    failOsInputHost(port, 'handshake timeout');
+  }, 3000);
+  port.onMessage.addListener((msg) => {
+    if (osInputHost.port !== port) return;
+    if (msg && msg.type === 'hello') {
+      if (!osInput.isHello(msg)) {
+        failOsInputHost(port, (msg && msg.error) || 'host handshake failed');
+        return;
+      }
+      if (osInputHost.handshakeTimer) {
+        clearTimeout(osInputHost.handshakeTimer);
+        osInputHost.handshakeTimer = null;
+      }
+      osInputHost.ready = true;
+      osInputHost.info = msg;
+      osInputHost.lastError = '';
+      log(`OS input host ready (v${msg.version}, ${msg.dry_run ? 'dry-run' : (msg.session || 'graphical')})`);
+      settleOsWaiters(true);
+      return;
+    }
+    if (msg && typeof msg.id === 'number') {
+      const done = osInputHost.pending.get(msg.id);
+      if (done) {
+        osInputHost.pending.delete(msg.id);
+        done(msg);
+      }
+    }
+  });
+  port.onDisconnect.addListener(() => {
+    const reason = (chrome.runtime && chrome.runtime.lastError && chrome.runtime.lastError.message)
+      ? chrome.runtime.lastError.message : 'disconnected';
+    failOsInputHost(port, reason);
+  });
+}
+
+function disconnectOsInputHost(reason) {
+  const port = osInputHost.port;
+  if (osInputHost.handshakeTimer) {
+    clearTimeout(osInputHost.handshakeTimer);
+    osInputHost.handshakeTimer = null;
+  }
+  osInputHost.port = null;
+  osInputHost.ready = false;
+  osInputHost.info = null;
+  const pending = [...osInputHost.pending.values()];
+  osInputHost.pending.clear();
+  for (const done of pending) {
+    done({ ok: false, applied: 1, error: 'OS input host stopped' });
+  }
+  settleOsWaiters(false);
+  if (port) {
+    try { port.disconnect(); } catch {}
+  }
+  if (reason) log(reason);
+}
+
+function waitForOsInputReady(timeoutMs) {
+  if (!settings.osInput || !CAN_OS_INPUT) return Promise.resolve(false);
+  if (osInputHost.ready) return Promise.resolve(true);
+  if (!osInputHost.port) connectOsInputHost();
+  if (!osInputHost.port) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let timer = null;
+    const finish = (ok) => {
+      if (timer) clearTimeout(timer);
+      osInputHost.waiters.delete(finish);
+      resolve(ok);
+    };
+    timer = setTimeout(() => finish(false), timeoutMs);
+    osInputHost.waiters.add(finish);
+  });
+}
+
+function sendOsInput(command) {
+  return new Promise((resolve) => {
+    if (!osInputHost.port || !osInputHost.ready) {
+      resolve({ ok: false, applied: 0, error: osInputHost.lastError || 'OS input host is not ready' });
+      return;
+    }
+    const id = ++osInputHost.seq;
+    let timer = null;
+    const finish = (result) => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      osInputHost.pending.delete(id);
+      resolve(result);
+    };
+    osInputHost.pending.set(id, (msg) => finish({
+      ok: msg.ok === true,
+      applied: Number.isFinite(msg.applied) ? msg.applied : (msg.ok === true ? 1 : 0),
+      error: msg.error || '',
+    }));
+    timer = setTimeout(() => {
+      if (!osInputHost.pending.has(id)) return;
+      finish({ ok: false, applied: 1, error: 'OS input host timed out' });
+      const port = osInputHost.port;
+      if (port) failOsInputHost(port, 'command timeout');
+    }, 6000);
+    try {
+      osInputHost.port.postMessage({ id, ...command });
+    } catch (err) {
+      finish({ ok: false, applied: 0, error: err && err.message ? err.message : 'send failed' });
+    }
+  });
+}
+
+async function osTargetReady(tabId, op) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!tab || tab.active !== true) return { ok: false, error: 'login tab is not active' };
+    const win = await chrome.windows.get(tab.windowId);
+    if (!win || win.focused !== true) return { ok: false, error: 'login window is not focused' };
+    if (win.state === 'minimized') return { ok: false, error: 'login window is minimized' };
+    if (op !== 'type' && op !== 'backspace') {
+      // A Wayland window does not know its position (screenX/screenY are 0), so a click
+      // could land in a different application.
+      if (win.state !== 'fullscreen' && osInputHost.info && osInputHost.info.session === 'wayland') {
+        return { ok: false, error: 'Wayland hides the window position; use full screen' };
+      }
+      if (Math.abs(await chrome.tabs.getZoom(tabId) - 1) > 0.01) {
+        return { ok: false, error: 'page zoom is not 100%' };
+      }
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err && err.message ? err.message : 'could not check login window focus' };
+  }
+}
+
+function logOsInputOnce(tabId) {
+  if (osInputLogged.has(tabId)) return;
+  osInputLogged.add(tabId);
+  const job = tabJobs.get(tabId);
+  log(`job ${shortId(job && job.id)} — OS input active (native host; input does not use CDP)`);
+}
+
+function logOsFallbackOnce(tabId, reason) {
+  if (osInputFallbackWarned.has(tabId)) return;
+  osInputFallbackWarned.add(tabId);
+  const job = tabJobs.get(tabId);
+  log(`job ${shortId(job && job.id)} — OS input skipped (${reason}); ${osFallbackDescription()}`);
+}
+
 async function ensureDebugger(tabId) {
   if (debuggerTabs.has(tabId)) return true;
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     debuggerTabs.add(tabId);
-    log('trusted input: attached the debugger to the login tab');
+    // Only Input/Emulation/Network and the Page init-script command are sent to the
+    // debugger. Never enable Runtime or Console: those CDP domains are the leak
+    // modern anti-bot checks probe for (Error.prepareStackTrace / stack timing).
+    log(`debugger attached to the login tab${settings.osInput ? ' for route emulation/storage' : ' for trusted input'}`);
     return true;
   } catch (err) {
     if (!inputFallbackWarned.has(tabId)) {
@@ -393,6 +676,8 @@ function releaseDebugger(tabId) {
   inputQueues.delete(tabId);
   formTokens.delete(tabId);
   inputFallbackWarned.delete(tabId);
+  osInputLogged.delete(tabId);
+  osInputFallbackWarned.delete(tabId);
   pointerPositions.delete(tabId);
   if (!debuggerTabs.delete(tabId)) return;
   try {
@@ -401,19 +686,38 @@ function releaseDebugger(tabId) {
 }
 
 // Apply optional per-proxy geo hints to the login tab before it navigates:
-// JS timezone/locale and the Accept-Language request header. Chrome/Edge only.
-async function applyRouteEmulation(tabId, route, jobId) {
-  if (!route || (!route.timezone && !route.locale)) return;
+// JS timezone/locale, the Accept-Language request header, and the saved Imperva
+// reese84 localStorage token. Chrome/Edge only.
+async function applyRouteEmulation(tabId, route, jobId, storage) {
+  const storageValues = impervaCookies.pickStorage(storage);
+  const hasStorage = Object.keys(storageValues).length > 0;
+  const hasGeoHints = !!(route && (route.timezone || route.locale));
+  if (!hasGeoHints && !hasStorage) return;
   if (!CAN_TRUST_INPUT || typeof chrome.debugger === 'undefined') {
-    log(`job ${shortId(jobId)} — route has timezone/locale hints; this browser cannot emulate them`);
+    if (hasGeoHints) log(`job ${shortId(jobId)} — route has timezone/locale hints; this browser cannot emulate them`);
+    if (hasStorage) log(`job ${shortId(jobId)} — saved Imperva storage cannot be restored in this browser`);
     return;
   }
   if (!(await ensureDebugger(tabId))) {
-    log(`job ${shortId(jobId)} — could not attach debugger for timezone/locale hints`);
+    log(`job ${shortId(jobId)} — could not attach debugger for timezone/locale hints or saved storage`);
     return;
   }
   const applied = [];
-  if (route.timezone) {
+  if (hasStorage) {
+    // Runs before any page script on the login origin, on every page load: write only
+    // when the value is absent, so a newer token from the site is kept.
+    const writes = Object.entries(storageValues)
+      .map(([key, value]) => `if(localStorage.getItem(${JSON.stringify(key)})===null)localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)});`)
+      .join('');
+    const source = `(function(){try{if(location.hostname==="access.pokemon.com"){${writes}}}catch(e){}})();`;
+    try {
+      await chrome.debugger.sendCommand({ tabId }, 'Page.addScriptToEvaluateOnNewDocument', { source });
+      applied.push(`storage=${Object.keys(storageValues).join(',')}`);
+    } catch (err) {
+      log(`job ${shortId(jobId)} — could not restore Imperva storage: ${err && err.message ? err.message : err}`);
+    }
+  }
+  if (route && route.timezone) {
     try {
       await chrome.debugger.sendCommand({ tabId }, 'Emulation.setTimezoneOverride', {
         timezoneId: route.timezone,
@@ -423,7 +727,7 @@ async function applyRouteEmulation(tabId, route, jobId) {
       log(`job ${shortId(jobId)} — could not set timezone ${route.timezone}: ${err && err.message ? err.message : err}`);
     }
   }
-  if (route.locale) {
+  if (route && route.locale) {
     try {
       await chrome.debugger.sendCommand({ tabId }, 'Emulation.setLocaleOverride', {
         locale: route.locale,
@@ -433,9 +737,10 @@ async function applyRouteEmulation(tabId, route, jobId) {
       log(`job ${shortId(jobId)} — could not set locale ${route.locale}: ${err && err.message ? err.message : err}`);
     }
     try {
+      const acceptLanguage = proxies.acceptLanguage(route.locale);
       await chrome.debugger.sendCommand({ tabId }, 'Network.setExtraHTTPHeaders', {
         headers: {
-          'Accept-Language': `${route.locale},${route.locale.split('-')[0]};q=0.9`,
+          'Accept-Language': acceptLanguage,
         },
       });
     } catch (err) {
@@ -443,17 +748,17 @@ async function applyRouteEmulation(tabId, route, jobId) {
     }
   }
   if (applied.length > 0) {
-    log(`job ${shortId(jobId)} — emulating ${applied.join(', ')} for ${proxies.label(route)}`);
+    log(`job ${shortId(jobId)} — emulating ${applied.join(', ')} for ${route ? proxies.label(route) : "the browser's own connection"}`);
   }
 }
 
-// One input sequence at a time per tab: the content script awaits each reply, and
-// typing at 40-140 ms per character arrives faster than a command round trip.
+// One input sequence at a time per tab. Pacing belongs to the content script (which
+// runs in the visible login tab); do not sleep between CDP commands here, because
+// this control page can be a background tab whose timers Chrome clamps to ~1 s.
 function sendInput(tabId, commands) {
   const run = async () => {
     for (const command of commands) {
       await chrome.debugger.sendCommand({ tabId }, command.method, command.params);
-      if (command.delayMs > 0) await sleep(command.delayMs);
     }
     return { ok: true };
   };
@@ -465,8 +770,7 @@ function sendInput(tabId, commands) {
   return next;
 }
 
-async function handleNativeInput(tabId, msg) {
-  if (!settings.trustedInput || !CAN_TRUST_INPUT) return { ok: false };
+async function handleCdpInput(tabId, msg) {
   if (typeof cdpInput === 'undefined') {
     log('trusted input: lib/cdpInput.js did not load, using page events');
     return { ok: false };
@@ -487,6 +791,54 @@ async function handleNativeInput(tabId, msg) {
   }
   else return { ok: false };
   return sendInput(tabId, commands);
+}
+
+async function handleNativeInput(tabId, msg) {
+  if (settings.osInput && CAN_OS_INPUT) {
+    if (!osInputHost.ready) {
+      logOsFallbackOnce(tabId, osInputHost.lastError || 'native host is not ready');
+    } else {
+      const target = await osTargetReady(tabId, msg.op);
+      if (!target.ok) {
+        logOsFallbackOnce(tabId, target.error);
+      } else {
+        const prepared = osInput.prepareCommand(msg, msg.geometry);
+        if (!prepared.ok) {
+          logOsFallbackOnce(tabId, prepared.error);
+        } else {
+          const result = await sendOsInput(prepared.command);
+          if (result.ok) {
+            logOsInputOnce(tabId);
+            return { ok: true };
+          }
+          if (result.applied !== 0) {
+            const job = tabJobs.get(tabId);
+            const reason = `OS input failed mid-action (${result.error || 'unknown error'})`;
+            log(`job ${shortId(job && job.id)} — ${reason}; failing the job instead of retrying input`);
+            if (job) finishJob(tabId, { status: 'ERROR', reason });
+            return { ok: false };
+          }
+          logOsFallbackOnce(tabId, result.error || 'command refused');
+        }
+      }
+    }
+  }
+  if (settings.trustedInput && CAN_TRUST_INPUT) return handleCdpInput(tabId, msg);
+  return { ok: false };
+}
+
+async function handleNativeStatus() {
+  if (settings.osInput && CAN_OS_INPUT) {
+    if (!osInputHost.ready) await waitForOsInputReady(1200);
+    if (osInputHost.ready) return { ok: true, mode: 'os' };
+    if (settings.trustedInput && CAN_TRUST_INPUT) return { ok: true, mode: 'cdp-fallback' };
+    const why = osInputHost.lastError ? ` (${osInputHost.lastError})` : '';
+    return { ok: false, warning: `OS input host unavailable${why}; using page events` };
+  }
+  if (settings.trustedInput && !CAN_TRUST_INPUT) {
+    return { ok: false, warning: 'trusted input needs Chrome; using page events' };
+  }
+  return { ok: !!(settings.trustedInput && CAN_TRUST_INPUT) };
 }
 
 if (CAN_TRUST_INPUT && chrome.debugger.onDetach) {
@@ -533,6 +885,10 @@ const routeChallengeStrikes = new Map(); // route key -> recent challenge timest
 const queueTimers = new Map(); // job id -> queue-expiry timer
 const jobWatchdogs = new Map(); // tab id -> local timeout timer
 const notificationTabs = new Map(); // notification id -> tab id
+const warmPlanner = globalThis.warmPool ? warmPool.createPlanner() : null;
+let warming = null; // active background warming pass: {route,key,windowId,tabId,storage,...}
+let warmTimer = null;
+let warmNoticeLogged = false;
 
 function usingProxies() {
   return !!(proxyList && proxyList.proxies.length);
@@ -543,6 +899,10 @@ function usingProxies() {
 // the normal profile needs the site's data wiped before it starts. So the next job
 // waits until the previous login's window is fully closed.
 function pumpJobs() {
+  if (warming) {
+    if (waitingJobs.length > 0) cancelWarming('a login is waiting');
+    return;
+  }
   if (!PER_TAB_PROXY && !usingProxies() && chromeRoute) {
     // The list lost its proxies: let the running login end on its proxy, then give
     // the PTC site its own connection back before the next login starts.
@@ -558,6 +918,9 @@ function pumpJobs() {
   while (waitingJobs.length) {
     if (tabJobs.size + startingJobs.size + closingWindows + finishingJobs > 0) return;
     startJob(waitingJobs.shift()).finally(pumpJobs);
+  }
+  if (tabJobs.size + startingJobs.size + closingWindows + finishingJobs === 0) {
+    scheduleWarmTick(1500);
   }
 }
 
@@ -610,6 +973,10 @@ function noteRouteOutcome(job, result) {
 // Proxy settings only cover HTTP traffic. While a proxied login runs, stop WebRTC
 // from opening non-proxied UDP sockets that reveal the real IP; restore the
 // browser's previous setting as soon as the job ends.
+// This uses Chrome's proxy-only UDP policy. Do not replace it with a page-script
+// candidate spoof: behind an HTTP proxy, native STUN would still leave from the
+// real IP to the page's STUN server. Spoofed candidates need an engine-level or
+// proxy-UDP-relay setup (Android's proxyAlign does the candidate rewrite).
 const webRtcSetting = chrome.privacy && chrome.privacy.network
   ? chrome.privacy.network.webRTCIPHandlingPolicy
   : null;
@@ -726,12 +1093,20 @@ async function disableWebRtcGuard() {
 function evaluateFingerprint(job) {
   if (!job || !job._fingerprint || job._fingerprintLogged || typeof fingerprint === 'undefined') return;
   job._fingerprintLogged = true;
-  const warnings = fingerprint.compare(job._fingerprint, job._headers || {});
+  const warnings = [
+    ...fingerprint.compare(job._fingerprint, job._headers || {}),
+    ...fingerprint.compareRoute(job._fingerprint, job.route),
+  ];
   const extra = fingerprint.describe(job._fingerprint);
   log(`job ${shortId(job.id)} — browser check: ${warnings.length ? warnings.join('; ') : 'OK'}${extra ? ` (${extra})` : ''}`);
 }
 
 window.addEventListener('pagehide', () => {
+  if (warmTimer) {
+    clearTimeout(warmTimer);
+    warmTimer = null;
+  }
+  cancelWarming('control tab closing');
   void disableWebRtcGuard();
 });
 
@@ -792,6 +1167,9 @@ function persistOpenTabs() {
       windowId: tabWindows.get(tabId) || null,
       jobId: job.id,
     }));
+    if (warming && warming.tabId != null) {
+      entries.push({ tabId: warming.tabId, windowId: warming.windowId, jobId: 'warm' });
+    }
     if (entries.length === 0) sessionStorage.removeItem(OPEN_TABS_KEY);
     else sessionStorage.setItem(OPEN_TABS_KEY, JSON.stringify(entries));
   } catch {}
@@ -859,10 +1237,168 @@ function setProxyList(text) {
   proxyListText = text;
   proxyList = proxies.parseList(text);
   proxyIndex = 0;
+  if (warmPlanner) warmPlanner.clear();
+  if (warming) cancelWarming('proxy list changed');
   const own = proxyList.local || !proxyList.proxies.length ? " + the browser's own connection" : '';
   log(`proxy list from the helper: ${proxyList.proxies.length} proxies${own}`);
   for (const err of proxyList.errors) log(`proxy list from the helper: ${err}`);
   pumpJobs();
+}
+
+// -- Optional background bot-check cookie warming --------------------------------
+// Off by default. While no login is running, open a private background window on the
+// next non-rotating route without fresh Imperva state, wait for the login page's JS
+// check to settle, then keep that route's Imperva cookies and reese84 storage in the
+// in-memory jar. A waiting login cancels warming at once so it never steals a job's
+// route or proxy setting.
+function warmNoticeOnce(message) {
+  if (warmNoticeLogged) return;
+  warmNoticeLogged = true;
+  log(message);
+}
+
+function cancelWarming(reason) {
+  const w = warming;
+  if (!w || w.cancelled) return;
+  w.cancelled = true;
+  if (w.wake) {
+    try { w.wake(); } catch {}
+  }
+  if (reason) log(`bot-check warming cancelling for ${proxies.label(w.route)} (${reason})`);
+}
+
+function warmSleep(w, ms) {
+  return new Promise((resolve) => {
+    let timer = null;
+    const wake = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (w.wake === wake) w.wake = null;
+      resolve();
+    };
+    timer = setTimeout(wake, ms);
+    w.wake = wake;
+  });
+}
+
+function scheduleWarmTick(delay = 1500) {
+  if (!settings.warmImpervaCookies || !warmPlanner || warming || warmTimer) return;
+  warmTimer = setTimeout(() => {
+    warmTimer = null;
+    void maybeWarmNextRoute();
+  }, delay);
+}
+
+async function maybeWarmNextRoute() {
+  if (!settings.warmImpervaCookies || !warmPlanner || !impervaJar || warming) return;
+  if (!usingProxies()) {
+    warmNoticeOnce('bot-check warming skipped: no proxy list from the helper');
+    return;
+  }
+  if (!incognitoMode) {
+    warmNoticeOnce('bot-check warming skipped: allow the extension in incognito');
+    return;
+  }
+  if (waitingJobs.length > 0 || tabJobs.size + startingJobs.size + closingWindows + finishingJobs > 0) {
+    return;
+  }
+  const routes = proxyList.routes.filter((route) => !(route && route.rotating));
+  if (routes.length === 0) {
+    warmNoticeOnce('bot-check warming skipped: no non-rotating routes');
+    return;
+  }
+  const choice = warmPlanner.pick(
+    routes.filter((route) => (routeRestUntil.get(proxies.routeOf(route)) || 0) <= Date.now()),
+    proxies.routeOf,
+    (key, now) => impervaJar.hasFresh(key, now),
+    Date.now(),
+  );
+  if (!choice) {
+    // Everything is fresh, resting or cooling down; look again later so entries can be re-warmed
+    // after they age out.
+    scheduleWarmTick(60_000);
+    return;
+  }
+  const w = {
+    route: choice.route,
+    key: choice.key,
+    windowId: null,
+    tabId: null,
+    storage: {},
+    state: '',
+    usedProxy: false,
+    cancelled: false,
+    wake: null,
+  };
+  warming = w;
+  try {
+    if (!PER_TAB_PROXY) {
+      await applyChromeProxy(w.route);
+    }
+    if (w.cancelled) return;
+    const win = await chrome.windows.create({ url: 'about:blank', incognito: true, focused: false });
+    const tab = win && win.tabs && win.tabs[0];
+    if (win && win.id != null) w.windowId = win.id;
+    if (tab && tab.id != null) w.tabId = tab.id;
+    persistOpenTabs();
+    if (w.cancelled) return;
+    if (!win || win.id == null || !tab || tab.id == null) {
+      throw new Error('could not open a background private window');
+    }
+    if (PER_TAB_PROXY) tabRoutes.set(tab.id, w.route);
+    w.usedProxy = !!w.route;
+    if (w.usedProxy) {
+      await enableWebRtcGuard();
+      if (w.cancelled) return;
+    }
+    await applyRouteEmulation(tab.id, w.route, 'warm', null);
+    if (w.cancelled) return;
+    await chrome.tabs.update(tab.id, { url: IMPERVA_URL });
+    if (w.cancelled) return;
+    await warmSleep(w, warmPool.DEFAULT_SETTLE_MS);
+    if (w.cancelled) return;
+    // A block page sets Imperva cookies too; never keep the state of a refused visit.
+    if (!w.state || w.state === 'blocked' || w.state === 'challenge') {
+      throw new Error(`login site did not open (${w.state || 'no page'})`);
+    }
+    const storeId = await cookieStoreForTab(tab.id, true);
+    if (storeId === undefined) throw new Error('could not find the private cookie store');
+    const cookies = await chrome.cookies.getAll({ url: IMPERVA_URL, storeId });
+    const picked = impervaCookies.pickCookies(cookies);
+    if (picked.length === 0) throw new Error('no bot-check cookies were set');
+    const storage = impervaCookies.pickStorage(w.storage);
+    impervaJar.record(w.key, true, picked, storage);
+    warmPlanner.ok(w.key);
+    const storageNote = Object.keys(storage).length > 0 ? ` and ${Object.keys(storage).join(',')} storage` : '';
+    log(`warmed ${picked.length} bot-check cookies${storageNote} for ${proxies.label(w.route)}`);
+  } catch (err) {
+    warmPlanner.failed(w.key, Date.now());
+    log(`bot-check warming failed for ${proxies.label(w.route)}: ${err && err.message ? err.message : err}`);
+  } finally {
+    if (warming === w) warming = null;
+    if (w.tabId != null) releaseDebugger(w.tabId);
+    if (w.tabId != null && PER_TAB_PROXY) tabRoutes.delete(w.tabId);
+    if (w.windowId != null || w.tabId != null) {
+      closingWindows += 1;
+      try {
+        if (w.windowId != null) {
+          await chrome.windows.remove(w.windowId).catch(() => {
+            if (w.tabId != null) return chrome.tabs.remove(w.tabId).catch(() => {});
+          });
+        } else if (w.tabId != null) {
+          await chrome.tabs.remove(w.tabId).catch(() => {});
+        }
+      } finally {
+        closingWindows -= 1;
+      }
+    }
+    persistOpenTabs();
+    if (w.usedProxy) await disableWebRtcGuard();
+    if (settings.warmImpervaCookies) scheduleWarmTick(2000);
+    pumpJobs();
+  }
 }
 
 if (PER_TAB_PROXY) {
@@ -1186,8 +1722,12 @@ async function startJob(job) {
   }
   const route = choice.route;
 
+  const profilePlan = profileMode.plan({
+    persistentProfile: settings.persistentProfile,
+    incognitoAllowed: incognitoMode,
+  });
   const active = !IS_FIREFOX_FAMILY;
-  log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} profile`
+  log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} ${profileMode.describe(profilePlan)}`
     + (settings.manualLogin ? ' — manual login: type the credentials in the window' : ''));
   // The URL comes from Dragonite through the helper. It holds only single-use OAuth
   // parameters, no credentials.
@@ -1195,8 +1735,8 @@ async function startJob(job) {
   let tab;
   startingJobs.add(job.id);
   try {
-    tab = await openLoginTab(active);
-    if (!tab) throw new Error('could not open a private window and no fallback tab');
+    tab = await openLoginTab(active, profilePlan);
+    if (!tab) throw new Error('could not open a login window and no fallback tab');
   } catch (err) {
     startingJobs.delete(job.id);
     cancelledBeforeStart.delete(job.id);
@@ -1220,7 +1760,7 @@ async function startJob(job) {
     return;
   }
   startingJobs.delete(job.id);
-  tabJobs.set(tab.id, { ...job, startedAt, route, incognito: tab.incognito === true });
+  tabJobs.set(tab.id, { ...job, startedAt, route, incognito: tab.incognito === true, profileMode: profilePlan.mode });
   persistOpenTabs();
   armJobWatchdog(tab.id, job);
   stats.total += 1;
@@ -1239,17 +1779,34 @@ async function startJob(job) {
   }
 
   if (usingProxies() && route) await enableWebRtcGuard();
+  // The job can end during the awaits above: do not touch the cookies of the next login.
+  const ended = () => !tabJobs.has(tab.id);
+  if (ended()) {
+    if (tabJobs.size + startingJobs.size === 0) await disableWebRtcGuard();
+    return;
+  }
 
+  if (profilePlan.clearCookiesFirst) {
+    try {
+      const removed = await clearPtcCookies();
+      if (removed > 0) log(`job ${shortId(job.id)} — cleared ${removed} PTC cookies before login (persistent profile)`);
+    } catch (err) {
+      log(`job ${shortId(job.id)} — could not clear PTC cookies before login: ${err && err.message ? err.message : err}`);
+    }
+  }
+
+  if (ended()) return;
+  let restoredStorage = null;
   try {
-    await restoreRouteCookies(tab, route);
+    restoredStorage = await restoreRouteCookies(tab, route);
   } catch (err) {
     log(`job ${shortId(job.id)} — could not restore bot-check cookies: ${err && err.message ? err.message : err}`);
   }
 
   try {
-    await applyRouteEmulation(tab.id, route, job.id);
+    await applyRouteEmulation(tab.id, route, job.id, restoredStorage);
   } catch (err) {
-    log(`job ${shortId(job.id)} — could not apply timezone/locale hints: ${err && err.message ? err.message : err}`);
+    log(`job ${shortId(job.id)} — could not apply timezone/locale hints or saved storage: ${err && err.message ? err.message : err}`);
   }
 
   try {
@@ -1267,6 +1824,35 @@ async function focusTab(tabId) {
     if (tab.windowId) await chrome.windows.update(tab.windowId, { focused: true });
   } catch (err) {
     log(`could not focus challenge tab: ${err && err.message ? err.message : err}`);
+  }
+}
+
+// Bring the login tab's window forward (helps OS-level input and visible timers).
+// Whether the page is actually visible/throttled is checked by the content script;
+// merely being unfocused does not block trusted input.
+async function ensureLoginFocus(tabId) {
+  try {
+    let tab = await chrome.tabs.get(tabId);
+    if (!tab.active) await chrome.tabs.update(tabId, { active: true });
+    let win = await chrome.windows.get(tab.windowId);
+    if (win.state === 'minimized') {
+      await chrome.windows.update(tab.windowId, { state: 'normal' });
+    }
+    if (!win.focused) {
+      try {
+        await chrome.windows.update(tab.windowId, { focused: true, drawAttention: true });
+      } catch {
+        await chrome.windows.update(tab.windowId, { focused: true });
+      }
+    }
+    tab = await chrome.tabs.get(tabId);
+    win = await chrome.windows.get(tab.windowId);
+    return { ok: true, focused: win.focused === true, active: tab.active === true };
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err && err.message ? err.message : 'could not read the login window',
+    };
   }
 }
 
@@ -1331,9 +1917,21 @@ function clearChallengeNotificationByKey(notificationId) {
   } catch {}
 }
 
+// Runs at the end of every login, finished or cancelled.
+async function releaseLoginState(job) {
+  if (job.profileMode === profileMode.MODES.PERSISTENT) {
+    try {
+      const removed = await clearPtcCookies();
+      if (removed > 0) log(`job ${shortId(job.id)} — cleared ${removed} PTC cookies after login (persistent profile)`);
+    } catch {}
+  }
+  await disableWebRtcGuard();
+}
+
 function finishJob(tabId, result, { closeTab = true } = {}) {
   const job = tabJobs.get(tabId);
   if (!job) return;
+  clearImpervaReload(job);
   tabJobs.delete(tabId);
   tabRoutes.delete(tabId);
   challengedJobs.delete(job.id);
@@ -1372,10 +1970,10 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
   const finalize = async () => {
     try {
       if (settings.reuseImpervaCookies) {
-        await saveRouteCookies(tabId, job.incognito === true, job.route, result.status === 'SUCCESS');
+        await saveRouteCookies(tabId, job.incognito === true, job.route, result.status === 'SUCCESS', job._impervaStorage);
       }
     } catch {}
-    await disableWebRtcGuard();
+    await releaseLoginState(job);
   };
   finalize().finally(() => {
     finishingJobs -= 1;
@@ -1400,6 +1998,7 @@ function cancelJob(id, status) {
   }
   for (const [tabId, job] of tabJobs) {
     if (job.id !== id) continue;
+    clearImpervaReload(job);
     tabJobs.delete(tabId);
     tabRoutes.delete(tabId);
     challengedJobs.delete(id);
@@ -1410,7 +2009,11 @@ function cancelJob(id, status) {
     const last = job.lastState ? ` (last page: ${job.lastState})` : '';
     log(`job ${shortId(id)} ${job.username} -> ${status} in ${elapsed(job.startedAt)} (server cancelled, closing tab)${last}`);
     render();
-    closeLoginTab(tabId).finally(pumpJobs);
+    finishingJobs += 1;
+    releaseLoginState(job).finally(() => {
+      finishingJobs -= 1;
+      closeLoginTab(tabId).finally(pumpJobs);
+    });
     return;
   }
 }
@@ -1559,6 +2162,52 @@ function readBlockPage(tabId) {
   });
 }
 
+function clearImpervaReload(job) {
+  if (job && job._impervaReloadTimer) {
+    clearTimeout(job._impervaReloadTimer);
+    job._impervaReloadTimer = null;
+  }
+  if (job) job._impervaReloadAction = null;
+}
+
+// Error 15 can be Imperva's JS-check interstitial. Reload once after the challenge
+// script has had a chance to run; if the reloaded page is still Error 15, fail.
+function scheduleImpervaReload(tabId, job) {
+  if (!job || job._impervaStage === 1 || job._impervaStage === 2) return false;
+  job._impervaStage = 1;
+  const doReload = () => {
+    clearImpervaReload(job);
+    if (!tabJobs.has(tabId) || tabJobs.get(tabId) !== job) return;
+    job._impervaStage = 2;
+    log(`job ${shortId(job.id)} — reloading after Imperva JS check`);
+    try {
+      chrome.tabs.reload(tabId, {}, () => void chrome.runtime.lastError);
+    } catch {}
+  };
+  job._impervaReloadAction = doReload;
+  job._impervaReloadTimer = setTimeout(doReload, 3000);
+  log(`job ${shortId(job.id)} — Error 15 page; waiting for Imperva JS check before reload`);
+  return true;
+}
+
+if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
+  chrome.webRequest.onBeforeRequest.addListener((details) => {
+    if (!tabJobs.has(details.tabId)) return;
+    const job = tabJobs.get(details.tabId);
+    if (!job) return;
+    const isResource = /_incapsula_resource/i.test(details.url);
+    if (isResource && !job._impervaResourceSeen) {
+      job._impervaResourceSeen = true;
+      log(`job ${shortId(job.id)} — Imperva resource requested`);
+    }
+    if (job._impervaStage !== 1 || !job._impervaReloadAction) return;
+    if (isResource || /[?&]d=access\.pokemon\.com(?:&|$)/i.test(details.url)) {
+      if (job._impervaReloadTimer) clearTimeout(job._impervaReloadTimer);
+      job._impervaReloadTimer = setTimeout(job._impervaReloadAction, 800);
+    }
+  }, { urls: ['https://access.pokemon.com/*'] });
+}
+
 // A main-frame HTTP 403/429/503 from the login site is the bot check's hard block
 // page: nobody can solve it, so fail the job at once instead of waiting out the
 // server timeout.
@@ -1585,13 +2234,30 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
         // Tell the two refusals apart: Imperva refusing this IP at the edge (Error 15
         // or the challenge document, no login involved) versus the origin refusing
         // the submitted login.
-        const edgeError15 = /error 15|blocked by our security service/i.test(text || '');
+        const imperva = pageLogic.parseImpervaError
+          ? pageLogic.parseImpervaError(text || '', details.url)
+          : null;
+        if (imperva) {
+          log(`job ${job ? shortId(job.id) : '?'} — Imperva error ${imperva.code} (${imperva.reason}, ${imperva.category})`);
+        }
+        if (imperva && imperva.code === '15' && job) {
+          if (job._impervaStage === 1) return;
+          if (job._impervaStage !== 2 && scheduleImpervaReload(blockedTab, job)) return;
+        }
+        const edgeError15 = imperva
+          ? imperva.code === '15'
+          : /error 15|blocked by our security service/i.test(text || '');
         const edgeChallenge = /main-iframe|_incapsula_resource|content="noindex, nofollow"/i.test(text || '');
-        const reason = edgeError15
-          ? 'blocked by Imperva (Error 15): this IP is refused before the login'
-          : edgeChallenge
-            ? 'blocked by Imperva (challenge page): this IP is refused before the login'
-            : `blocked by the bot check (HTTP ${code})`;
+        const accountRefused = !imperva && !edgeChallenge && pageLogic.isPtcRefusal(code, picked);
+        const reason = accountRefused
+          ? 'refused by the PTC login (HTTP 403): check the account'
+          : imperva
+          ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason}): this IP is refused before the login`
+          : edgeError15
+            ? 'blocked by Imperva (Error 15): this IP is refused before the login'
+            : edgeChallenge
+              ? 'blocked by Imperva (challenge page): this IP is refused before the login'
+              : `blocked by the bot check (HTTP ${code})`;
         finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: true });
       });
     }
@@ -1603,26 +2269,67 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = sender.tab && sender.tab.id;
   // Asked once per page, before the first tap: is trusted input available here?
   if (msg.type === 'job-mode') {
-    sendResponse({ manual: !!settings.manualLogin });
+    const warmingTab = !!(warming && tabId && warming.tabId === tabId);
+    sendResponse({
+      manual: warmingTab || !!settings.manualLogin,
+      warming: warmingTab,
+      needsFocus: !IS_FIREFOX_FAMILY,
+    });
     return false;
   }
   if (msg.type === 'native-status') {
-    if (settings.trustedInput && !CAN_TRUST_INPUT) {
-      sendResponse({ ok: false, warning: 'trusted input needs Chrome; using page events' });
-    } else {
-      sendResponse({ ok: !!(settings.trustedInput && CAN_TRUST_INPUT) });
-    }
-    return false;
+    handleNativeStatus().then(sendResponse);
+    return true;
   }
   if (msg.type === 'input-fallback' && tabId && tabJobs.has(tabId) && !inputFallbackWarned.has(tabId)) {
     inputFallbackWarned.add(tabId);
     log(`job ${shortId(tabJobs.get(tabId).id)} — ${msg.reason || 'trusted input unavailable; using page events (isTrusted=false)'}`);
     return false;
   }
+  if (msg.type === 'state' && tabId && warming && warming.tabId === tabId) {
+    warming.state = msg.state;
+    return false;
+  }
+  if (msg.type === 'storage-state' && tabId && warming && warming.tabId === tabId) {
+    const picked = impervaCookies.pickStorage(msg.storage);
+    if (Object.keys(picked).length > 0) warming.storage = picked;
+    return false;
+  }
   // Not our tab: stay silent. A second control tab answering "no job" first would
   // stop the tab that owns the job from ever sending the credentials.
   if (!tabId || !tabJobs.has(tabId)) return;
   const job = tabJobs.get(tabId);
+
+  if (msg.type === 'imperva-js-check') {
+    if (job._impervaStage === 2) {
+      sendResponse({ retry: false });
+      return true;
+    }
+    if (job._impervaStage === 1) {
+      sendResponse({ retry: true });
+      return true;
+    }
+    scheduleImpervaReload(tabId, job);
+    const activation = impervaActivation.planActivation({
+      enabled: settings.impervaActivation,
+      errorCode: msg.code,
+      url: (sender.tab && sender.tab.url) || job.url,
+      resourceUrl: msg.resource,
+      resourceSeen: job._impervaResourceSeen === true,
+    });
+    if (activation.activate && !job._impervaActivated) {
+      job._impervaActivated = true;
+      log(`job ${shortId(job.id)} — Error ${msg.code}: asking the page to load /_Incapsula_Resource before the reload`);
+      try {
+        chrome.tabs.sendMessage(tabId, { type: 'imperva-activate', url: activation.resource }, () => void chrome.runtime.lastError);
+      } catch {}
+    } else if (settings.impervaActivation && String(msg.code) === '15' && !job._impervaActivationLogged) {
+      job._impervaActivationLogged = true;
+      log(`job ${shortId(job.id)} — Imperva activation skipped: ${impervaActivation.reasonText(activation.reason)}`);
+    }
+    sendResponse({ retry: true });
+    return true;
+  }
 
   if (msg.type === 'form-shape') {
     formTokens.set(tabId, msg.csrf || '');
@@ -1645,8 +2352,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     return false;
   }
+  if (msg.type === 'storage-state') {
+    const picked = impervaCookies.pickStorage(msg.storage);
+    if (Object.keys(picked).length > 0) job._impervaStorage = picked;
+    return false;
+  }
   if (msg.type === 'need-credentials') {
     sendResponse({ job: true, username: job.username, password: job.password });
+    return true;
+  }
+  if (msg.type === 'ensure-focus') {
+    ensureLoginFocus(tabId).then(sendResponse);
     return true;
   }
   if (msg.type === 'state') {
@@ -1756,14 +2472,27 @@ function applySettings(stored) {
     trustedInputEl.checked = settings.trustedInput;
     trustedInputEl.disabled = !CAN_TRUST_INPUT;
   }
+  settings.osInput = stored.osInput === true && CAN_OS_INPUT;
+  if (osInputEl) {
+    osInputEl.checked = settings.osInput;
+    osInputEl.disabled = !CAN_OS_INPUT;
+  }
   settings.manualLogin = stored.manualLogin === true;
   if (manualLoginEl) manualLoginEl.checked = settings.manualLogin;
   settings.reuseImpervaCookies = stored.reuseImpervaCookies !== false;
   if (reuseImpervaCookiesEl) reuseImpervaCookiesEl.checked = settings.reuseImpervaCookies;
+  settings.impervaActivation = stored.impervaActivation === true;
+  if (impervaActivationEl) impervaActivationEl.checked = settings.impervaActivation;
+  settings.warmImpervaCookies = stored.warmImpervaCookies === true;
+  if (warmImpervaCookiesEl) warmImpervaCookiesEl.checked = settings.warmImpervaCookies;
+  settings.persistentProfile = stored.persistentProfile === true;
+  if (persistentProfileEl) persistentProfileEl.checked = settings.persistentProfile;
   helper = helperUrl.normalizeHelperUrl(settings.helperUrl);
   helperUrlInputEl.value = settings.helperUrl;
   workerTokenInputEl.value = settings.workerToken;
   renderHelperSettingsWarning(helper);
+  if (settings.osInput && !osInputHost.port) connectOsInputHost();
+  else if (!settings.osInput && osInputHost.port) disconnectOsInputHost('OS-level input off');
 }
 
 helperUrlInputEl.addEventListener('input', () => {
@@ -1790,7 +2519,16 @@ helperFormEl.addEventListener('submit', async (ev) => {
     log(`could not save helper settings: ${err && err.message ? err.message : err}`);
     return;
   }
-  applySettings(next);
+  applySettings({
+    ...next,
+    trustedInput: settings.trustedInput,
+    osInput: settings.osInput,
+    manualLogin: settings.manualLogin,
+    reuseImpervaCookies: settings.reuseImpervaCookies,
+    impervaActivation: settings.impervaActivation,
+    warmImpervaCookies: settings.warmImpervaCookies,
+    persistentProfile: settings.persistentProfile,
+  });
   helperSettingsMsgEl.textContent = 'Saved.';
   log(`helper settings saved: ${describeHelper()}${settings.workerToken ? ', token set' : ', no token'} — reconnecting`);
   reconnectNow();
@@ -1824,6 +2562,28 @@ if (trustedInputEl) {
   });
 }
 
+if (osInputEl) {
+  osInputEl.addEventListener('change', async () => {
+    const want = osInputEl.checked;
+    if (want && !CAN_OS_INPUT) {
+      osInputEl.checked = false;
+      log('OS-level input needs Chrome/Chromium with native messaging');
+      return;
+    }
+    settings.osInput = osInputEl.checked;
+    try {
+      await chrome.storage.local.set({ osInput: settings.osInput });
+    } catch {}
+    if (settings.osInput) {
+      log('OS-level input on: clicks and keys go through the Linux native host when available');
+      connectOsInputHost();
+    } else {
+      disconnectOsInputHost('OS-level input off');
+    }
+    sendCapabilities();
+  });
+}
+
 if (reuseImpervaCookiesEl) {
   reuseImpervaCookiesEl.addEventListener('change', async () => {
     settings.reuseImpervaCookies = reuseImpervaCookiesEl.checked;
@@ -1834,14 +2594,57 @@ if (reuseImpervaCookiesEl) {
   });
 }
 
+if (impervaActivationEl) {
+  impervaActivationEl.addEventListener('change', async () => {
+    settings.impervaActivation = impervaActivationEl.checked;
+    try {
+      await chrome.storage.local.set({ impervaActivation: settings.impervaActivation });
+    } catch {}
+    log(`Imperva resource activation ${settings.impervaActivation ? 'on: Error 15 pages may load /_Incapsula_Resource once before reload' : 'off'}`);
+  });
+}
+
+if (warmImpervaCookiesEl) {
+  warmImpervaCookiesEl.addEventListener('change', async () => {
+    settings.warmImpervaCookies = warmImpervaCookiesEl.checked;
+    try {
+      await chrome.storage.local.set({ warmImpervaCookies: settings.warmImpervaCookies });
+    } catch {}
+    if (settings.warmImpervaCookies) {
+      warmNoticeLogged = false;
+      log('bot-check cookie warming on: private background windows pre-fill Imperva state per route while idle');
+      scheduleWarmTick(500);
+    } else {
+      if (warmTimer) {
+        clearTimeout(warmTimer);
+        warmTimer = null;
+      }
+      if (warming) cancelWarming('warming turned off');
+      log('bot-check cookie warming off');
+    }
+  });
+}
+
+if (persistentProfileEl) {
+  persistentProfileEl.addEventListener('change', async () => {
+    settings.persistentProfile = persistentProfileEl.checked;
+    try {
+      await chrome.storage.local.set({ persistentProfile: settings.persistentProfile });
+    } catch {}
+    log(`persistent profile ${settings.persistentProfile ? 'on: normal browser profile, PTC cookies cleared around each login; accounts can still be linked by shared storage' : 'off: private window per login when allowed'}`);
+  });
+}
+
 function logBrowserCheck() {
   const info = {
     isFirefox: IS_FIREFOX_FAMILY,
     incognitoMode,
     trustedInput: settings.trustedInput,
     canTrustInput: CAN_TRUST_INPUT,
+    osInput: settings.osInput,
     manualLogin: settings.manualLogin,
     reuseImpervaCookies: settings.reuseImpervaCookies,
+    persistentProfile: settings.persistentProfile,
     webdriver: navigator.webdriver === true,
     ua: navigator.userAgent,
   };
@@ -1862,7 +2665,8 @@ async function start() {
   let stored = {};
   try {
     stored = await chrome.storage.local.get({
-      helperUrl: '', workerToken: '', trustedInput: true, manualLogin: false, reuseImpervaCookies: true,
+      helperUrl: '', workerToken: '', trustedInput: true, osInput: false, manualLogin: false, reuseImpervaCookies: true,
+      impervaActivation: false, warmImpervaCookies: false, persistentProfile: false,
     });
   } catch (err) {
     log(`could not load helper settings, using the local helper: ${err && err.message ? err.message : err}`);

@@ -12,7 +12,7 @@ const sim = self.inputSim;
 function nativeRpc(payload) {
   return new Promise((resolve) => {
     try {
-      chrome.runtime.sendMessage({ type: 'native', ...payload }, (resp) => {
+      chrome.runtime.sendMessage({ type: 'native', ...payload, geometry: nativeGeometry() }, (resp) => {
         void chrome.runtime.lastError;
         resolve(resp || { ok: false });
       });
@@ -20,6 +20,26 @@ function nativeRpc(payload) {
       resolve({ ok: false });
     }
   });
+}
+
+function nativeGeometry() {
+  try {
+    return {
+      screenX: window.screenX,
+      screenY: window.screenY,
+      outerWidth: window.outerWidth,
+      outerHeight: window.outerHeight,
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      screenWidth: window.screen.width,
+      screenHeight: window.screen.height,
+      dpr: window.devicePixelRatio || 1,
+      focused: typeof document.hasFocus === 'function' ? document.hasFocus() : false,
+      visibility: document.visibilityState || '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 function enableNativeInput() {
@@ -43,10 +63,8 @@ async function idlePointer() {
   const w = self.innerWidth || 800;
   const h = self.innerHeight || 600;
   try {
-    for (let i = 0; i < 3; i++) {
-      await nativeInput.move(30 + Math.random() * Math.max(40, w - 60), 30 + Math.random() * Math.max(40, h - 60));
-      await sim.humanDelay(120, 320);
-    }
+    await nativeInput.move(30 + Math.random() * Math.max(40, w - 60), 30 + Math.random() * Math.max(40, h - 60));
+    await sim.humanDelay(120, 320);
   } catch {}
 }
 
@@ -65,6 +83,10 @@ function reportFallback(reason) {
 // The control page asks for this when the login site answers 403/429/503: the text of
 // the block page says whether the WAF or the app refused, and names why.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'export-storage') {
+    sendResponse({ storage: readImpervaStorage() });
+    return false;
+  }
   if (msg.type === 'block-page-text') {
     let text = '';
     let html = '';
@@ -91,6 +113,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     stuck.cancel();
     return false;
   }
+  if (msg.type === 'imperva-activate') {
+    let ok = false;
+    try {
+      const url = self.pageLogic && self.pageLogic.normalizeImpervaResourceUrl
+        ? self.pageLogic.normalizeImpervaResourceUrl(msg.url, location.href)
+        : '';
+      if (url) {
+        // Load the same-origin Imperva script once in the page, then remove the tag
+        // right away so it leaves no lasting DOM marker.
+        const script = document.createElement('script');
+        script.src = url;
+        script.async = true;
+        const cleanup = () => { try { script.remove(); } catch {} };
+        script.addEventListener('load', cleanup, { once: true });
+        script.addEventListener('error', cleanup, { once: true });
+        (document.head || document.documentElement).appendChild(script);
+        setTimeout(cleanup, 5000);
+        ok = true;
+      }
+    } catch {}
+    sendResponse({ ok });
+    return false;
+  }
   return false;
 });
 
@@ -101,6 +146,11 @@ let loginSubmitted = false;
 let submitAttempts = 0;
 let submitRetryTimer = null;
 let consentClicked = false;
+let consentRetryTimer = null;
+let consentRetries = 0;
+// The page is already on its way out: a second Allow would send the form again.
+let leaving = false;
+window.addEventListener('beforeunload', () => { leaving = true; });
 let challengeReported = false;
 let challengeNoted = false;
 let lastReportedState = null;
@@ -108,16 +158,23 @@ let evaluateRunning = false;
 let evaluatePending = false;
 let observer = null;
 let pollTimer = null;
+let lastStorageReported = '';
+let impervaReloadPending = false;
+let impervaReloadTimer = null;
 // Manual mode: the page is opened and focused, and a person types the credentials.
 // Nothing is filled or submitted by this script; the control tab still watches the
 // redirect and finishes the job with the code.
 // evaluate() waits for the answer, so the form is never typed into before it arrives.
 let manual = false;
+let warmingMode = false;
+let needsFocus = false;
 const modeKnown = new Promise((resolve) => {
   try {
     chrome.runtime.sendMessage({ type: 'job-mode' }, (resp) => {
       void chrome.runtime.lastError;
       manual = !!(resp && resp.manual);
+      warmingMode = !!(resp && resp.warming);
+      needsFocus = !!(resp && resp.needsFocus);
       resolve();
     });
   } catch {
@@ -126,6 +183,10 @@ const modeKnown = new Promise((resolve) => {
 });
 
 function stopWork() {
+  if (impervaReloadTimer !== null) {
+    clearTimeout(impervaReloadTimer);
+    impervaReloadTimer = null;
+  }
   if (observer) {
     try { observer.disconnect(); } catch {}
     observer = null;
@@ -138,7 +199,66 @@ function stopWork() {
     clearTimeout(submitRetryTimer);
     submitRetryTimer = null;
   }
+  if (consentRetryTimer !== null) {
+    clearTimeout(consentRetryTimer);
+    consentRetryTimer = null;
+  }
   stuck.cancel();
+}
+
+// Chrome clamps timers to ~1 second in a hidden/occluded/minimized window, which
+// turns the human-like typing pauses into multi-second waits. A visible but merely
+// unfocused window is fine for trusted input (only OS-level input needs focus), so
+// require visibility and working timers rather than hasFocus().
+async function requestLoginFocus() {
+  if (!needsFocus) return { ok: true };
+  const askFocus = () => new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage({ type: 'ensure-focus' }, (r) => {
+        void chrome.runtime.lastError;
+        resolve(r || null);
+      });
+    } catch {
+      resolve(null);
+    }
+  });
+  const visible = () => document.visibilityState === 'visible';
+  const timersWork = async () => {
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return Date.now() - started < 350;
+  };
+  await askFocus();
+  if (visible() && (await timersWork())) return { ok: true };
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    await askFocus();
+    if (visible() && (await timersWork())) return { ok: true };
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return {
+    ok: false,
+    reason: visible() ? 'background timers are clamped' : 'login page is hidden or occluded',
+  };
+}
+
+function readImpervaStorage() {
+  const storage = {};
+  try {
+    const reese = localStorage.getItem('reese84');
+    if (typeof reese === 'string' && reese.length > 0) storage.reese84 = reese;
+  } catch {}
+  return storage;
+}
+
+function reportStorageState() {
+  try {
+    const storage = readImpervaStorage();
+    const json = JSON.stringify(storage);
+    if (json === lastStorageReported) return;
+    lastStorageReported = json;
+    chrome.runtime.sendMessage({ type: 'storage-state', storage });
+  } catch {}
 }
 
 function finishWith(status, extra) {
@@ -155,6 +275,47 @@ function finishWith(status, extra) {
     } catch {}
   }
   try { chrome.runtime.sendMessage(message); } catch {}
+}
+
+function requestImpervaRetry(imperva) {
+  if (impervaReloadPending) return;
+  impervaReloadPending = true;
+  const reason = `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`;
+  const fail = () => {
+    if (done) return;
+    finishWith('ERROR', { reason, route_failed: true, imperva });
+  };
+  // If the control tab cannot schedule the reload, do not hang the job.
+  impervaReloadTimer = setTimeout(fail, 8000);
+  let resource = '';
+  try {
+    const html = document.documentElement ? document.documentElement.outerHTML : '';
+    resource = self.pageLogic && self.pageLogic.findImpervaResource
+      ? self.pageLogic.findImpervaResource(html, location.href)
+      : '';
+  } catch {}
+  try {
+    chrome.runtime.sendMessage({
+      type: 'imperva-js-check',
+      code: imperva.code,
+      reason: imperva.reason,
+      resource,
+    }, (resp) => {
+      void chrome.runtime.lastError;
+      if (resp && resp.retry) return;
+      if (impervaReloadTimer !== null) {
+        clearTimeout(impervaReloadTimer);
+        impervaReloadTimer = null;
+      }
+      fail();
+    });
+  } catch {
+    if (impervaReloadTimer !== null) {
+      clearTimeout(impervaReloadTimer);
+      impervaReloadTimer = null;
+    }
+    fail();
+  }
 }
 
 async function collectFingerprint() {
@@ -183,13 +344,20 @@ async function collectFingerprint() {
       }
     } catch {}
     let timezone = '';
-    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    let locale = '';
+    try {
+      const intl = Intl.DateTimeFormat().resolvedOptions();
+      timezone = intl.timeZone || '';
+      locale = intl.locale || '';
+    } catch {}
+    const worker = await collectWorkerFingerprint();
     const snapshot = {
       ua: navigator.userAgent,
       brands,
       fullBrands: high && Array.isArray(high.fullVersionList) ? high.fullVersionList.map((b) => b.brand) : [],
       mobile: uaData && typeof uaData.mobile === 'boolean' ? uaData.mobile : null,
       platform: (uaData && uaData.platform) || navigator.platform || '',
+      navigatorPlatform: navigator.platform || '',
       model: (high && high.model) || '',
       platformVersion: (high && high.platformVersion) || '',
       architecture: (high && high.architecture) || '',
@@ -202,20 +370,83 @@ async function collectFingerprint() {
       languages: Array.isArray(navigator.languages) ? [...navigator.languages] : [],
       language: navigator.language || '',
       timezone,
+      locale,
       screen: {
         w: screen.width,
         h: screen.height,
+        availW: screen.availWidth,
+        availH: screen.availHeight,
+        colorDepth: screen.colorDepth,
         dpr: window.devicePixelRatio || 1,
       },
+      inner: { w: window.innerWidth, h: window.innerHeight },
+      outer: { w: window.outerWidth, h: window.outerHeight },
       maxTouchPoints: typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0,
       hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+      deviceMemory: typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null,
       plugins: navigator.plugins ? navigator.plugins.length : 0,
       visibility: document.visibilityState || '',
       focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
       webgl,
+      worker,
     };
     chrome.runtime.sendMessage({ type: 'fingerprint', snapshot });
   } catch {}
+}
+
+// Runs the same navigator/Intl reads in a Web Worker. Some CDP overrides (notably
+// locale) and page-script spoofs do not reach workers, so a mismatch is a strong
+// automation signal. Returns null when workers are blocked or unavailable.
+function collectWorkerFingerprint() {
+  return new Promise((resolve) => {
+    if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const source = `self.onmessage = function () {
+        try {
+          var tz = '', loc = '';
+          try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
+          self.postMessage({
+            ua: navigator.userAgent || '',
+            platform: navigator.platform || '',
+            language: navigator.language || '',
+            languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
+            hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+            timezone: tz,
+            locale: loc
+          });
+        } catch (e) { self.postMessage(null); }
+      };`;
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      const cleanup = () => {
+        try { worker.terminate(); } catch {}
+        try { URL.revokeObjectURL(url); } catch {}
+      };
+      const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
+      worker.onmessage = (ev) => {
+        clearTimeout(timer);
+        cleanup();
+        finish(ev && ev.data ? ev.data : null);
+      };
+      worker.onerror = () => {
+        clearTimeout(timer);
+        cleanup();
+        finish(null);
+      };
+      worker.postMessage('probe');
+    } catch {
+      finish(null);
+    }
+  });
 }
 
 // Fails the job when the page stays unrecognized: a block page with new wording
@@ -319,6 +550,17 @@ function armSubmitRetry() {
   }, 6500);
 }
 
+function armConsentRetry() {
+  if (consentRetryTimer !== null) clearTimeout(consentRetryTimer);
+  consentRetryTimer = setTimeout(() => {
+    consentRetryTimer = null;
+    if (done || leaving || consentRetries >= 2) return;
+    consentRetries += 1;
+    consentClicked = false;
+    evaluate();
+  }, 3500);
+}
+
 async function evaluate() {
   if (done) return;
   if (evaluateRunning) {
@@ -328,6 +570,14 @@ async function evaluate() {
   evaluateRunning = true;
   try {
     await modeKnown;
+    if (warmingMode) {
+      // A background warming tab only reports its reese84 storage and page state;
+      // it never interacts with the login form or asks for credentials.
+      reportStorageState();
+      const state = classifyPage(document.documentElement.outerHTML, document.body ? document.body.innerText : '');
+      try { chrome.runtime.sendMessage({ type: 'state', state }); } catch {}
+      return;
+    }
     if (!manual && !credentials) {
       credentials = await getCredentials();
       if (!credentials) {
@@ -339,6 +589,7 @@ async function evaluate() {
 
     const html = document.documentElement.outerHTML;
     const visibleText = document.body ? document.body.innerText : '';
+    reportStorageState();
     const state = classifyPage(html, visibleText);
     if (!manual) {
       if (state === 'unknown' && challengeNoted) stuck.cancel();
@@ -346,6 +597,10 @@ async function evaluate() {
     }
     if (state !== 'challenge' && state !== 'unknown') challengeNoted = false;
     if (state !== 'challenge') challengeReported = false;
+    if (state !== 'consent' && consentRetryTimer !== null) {
+      clearTimeout(consentRetryTimer);
+      consentRetryTimer = null;
+    }
     if (state !== 'login' && submitRetryTimer !== null) {
       clearTimeout(submitRetryTimer);
       submitRetryTimer = null;
@@ -369,7 +624,22 @@ async function evaluate() {
       case 'blocked':
         // Imperva refused this IP before the login form. Failing fast is the point:
         // waiting would only burn the job timeout and the route.
-        finishWith('ERROR', { reason: 'blocked by bot check', route_failed: true });
+        {
+          if (impervaReloadPending) return;
+          const imperva = self.pageLogic.parseImpervaError
+            ? self.pageLogic.parseImpervaError(html, location.href, visibleText)
+            : null;
+          if (imperva && self.pageLogic.isRetryableImpervaError
+              && self.pageLogic.isRetryableImpervaError(imperva)) {
+            stuck.cancel();
+            requestImpervaRetry(imperva);
+            return;
+          }
+          const reason = imperva
+            ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`
+            : 'blocked by bot check';
+          finishWith('ERROR', { reason, route_failed: true, imperva });
+        }
         return;
       case 'banned':
         finishWith('BANNED');
@@ -391,19 +661,35 @@ async function evaluate() {
           // If the form was not ready (or the submit button disabled), allow a retry
           // on the next mutation.
           // A short reading pause before touching the form looks less mechanical.
-          void idlePointer().then(() => sim.humanDelay(450, 1300)).then(() => fillAndSubmitLogin()).then((ok) => {
+          void (async () => {
+            const focus = await requestLoginFocus();
+            if (done) return;
+            if (!focus.ok) {
+              finishWith('ERROR', {
+                reason: `login page is hidden or occluded — bring the Chrome login window to the front (background timers are throttled): ${focus.reason}`,
+                category: 'not_visible',
+              });
+              return;
+            }
+            await idlePointer();
+            await sim.humanDelay(250, 700);
+            const ok = await fillAndSubmitLogin();
             if (!ok) {
               loginSubmitted = false;
               return;
             }
             armSubmitRetry();
-          }, () => { loginSubmitted = false; });
+          })().catch(() => { loginSubmitted = false; });
         }
         return;
       case 'consent':
+        if (manual) return;
         if (!consentClicked) {
           consentClicked = true;
-          void sim.humanDelay(400, 1200).then(() => sim.clickConsent(document)).then((ok) => { if (!ok) consentClicked = false; }, () => { consentClicked = false; });
+          void sim.humanDelay(400, 1200).then(() => sim.clickConsent(document)).then((ok) => {
+            if (!ok) { consentClicked = false; return; }
+            armConsentRetry();
+          }, () => { consentClicked = false; });
         }
         return;
       default:

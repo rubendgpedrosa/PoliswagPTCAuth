@@ -12,8 +12,8 @@ PoliswagPTCAuth has two parts:
 
 1. **The helper.** This is a small Docker container that runs next to Dragonite.
    Dragonite asks the helper for PTC logins.
-2. **A worker.** The worker does the login. You can use one type of worker or both:
-   - the **browser extension**, in a browser on a PC
+2. **A worker.** The worker does the login. There are two types:
+   - the **browser extension**, in Chrome on a PC. **We recommend this worker.**
    - the **Android app**, on a phone or an Android box
 
 ```text
@@ -27,10 +27,11 @@ Dragonite  ->  helper (Docker, port 5090)  <-  worker: browser extension and/or 
 ## What you need
 
 - A server with Docker. Usually this is the server that runs Dragonite.
-- For the worker, one of these:
-  - a PC with Chrome, Edge, Brave or a different Chromium browser
-  - a phone or a box with Android 8.0 or newer
-- The extension zip, the Android APK, or both. Get them from the **Releases** page.
+- A PC with Chrome that stays on. Edge and Brave also work.
+- The file `poliswag-passport-extension.zip` from the
+  [Releases page](https://github.com/rubendgpedrosa/PoliswagPTCAuth/releases/latest).
+
+To use a phone in place of a PC, read [Option B](#option-b-android-app).
 
 ## Setup
 
@@ -49,6 +50,7 @@ Dragonite  ->  helper (Docker, port 5090)  <-  worker: browser extension and/or 
    ```bash
    docker run -d --name poliswag-passport --restart unless-stopped \
      -e WORKER_TOKEN=... \
+     -e JOB_TIMEOUT_MS=115000 \
      -v passport-data:/data -p 5090:5090 \
      ghcr.io/rubendgpedrosa/poliswagptcauth:latest
    ```
@@ -58,42 +60,27 @@ If you use Docker Compose, use
 
 ### 2. Connect Dragonite to the helper
 
-1. Add this to the Dragonite config:
+1. Add this to the Dragonite config. Put your server's IP address in place of
+   `<server-ip>`:
 
    ```toml
    [auth.ptc]
-   remote_auth_url = "http://poliswag-passport:5090/api/v1/login-code"
+   remote_auth_url = "http://<server-ip>:5090/api/v1/login-code"
+   remote_auth_timeout_seconds = 120
    ```
 
 2. Restart Dragonite.
 
-This address is correct when Dragonite and the helper are on the same Docker
-network. If they are not, use the server's IP address in place of
-`poliswag-passport`.
+To find the IP address, run `hostname -I` on the server. Use the first address. If
+Dragonite and the helper are in the same Docker Compose file, you can use
+`poliswag-passport` in place of the IP address.
 
-#### Several logins at the same time
+`remote_auth_timeout_seconds` is the time that Dragonite waits for a login. The default
+is 60 seconds. A captcha appears after approximately 20 seconds, so 120 seconds gives a
+person more time to solve it.
 
-Dragonite controls how many logins it sends and how fast. The worker does the
-logins that it gets, up to its own limit. You do not need proxies in Dragonite. The
-proxies are in the worker.
-
-```toml
-[auth.ptc]
-token_init_concurrency = 5        # logins Dragonite sends at the same time
-token_init_interval_seconds = 30  # time between logins, for each Dragonite thread
-```
-
-In the Android app, set **Logins at once, in total** to the same number as
-`token_init_concurrency`.
-
-Do the logins still come one at a time? Look at the helper's log:
-
-```bash
-docker logs poliswag-passport
-```
-
-Each new login shows as a `login-code request` line. If these lines come some
-seconds apart, Dragonite sends the logins one at a time.
+The helper has its own limit, `JOB_TIMEOUT_MS`. Keep it some seconds below the Dragonite
+limit. If you change only one of the two limits, the shorter limit stops the login.
 
 ### 3. Connect a worker
 
@@ -106,48 +93,45 @@ seconds apart, Dragonite sends the logins one at a time.
 Each worker needs these two values:
 
 - **Helper address:** `ws://<server-ip>:5090/ws`, for example
-  `ws://192.168.1.10:5090/ws`.
+  `ws://192.168.1.10:5090/ws`. Use the same IP address as in step 2.
 - **Worker token:** your `WORKER_TOKEN` from step 1.
 
-#### Option A: browser extension
+#### Option A: Chrome extension (recommended)
 
-1. Download `poliswag-passport-extension.zip` from the release.
-2. Unzip the file.
-3. Open `chrome://extensions`.
-4. Turn on **Developer mode** (top right).
-5. Click **Load unpacked**.
-6. Select the unzipped `extension` folder.
-   The **PoliswagPTCAuth** control tab opens. If it does not open, click the
-   extension's toolbar icon.
-7. In the **Helper** panel, type the helper address and the worker token.
-8. Click **Save**.
+Install the extension:
 
-The control tab shows **connected**. Keep the control tab open.
+1. Unzip `poliswag-passport-extension.zip` into a folder that you keep. Chrome uses
+   this folder each time it starts.
+2. In Chrome, open `chrome://extensions`.
+3. Turn on **Developer mode** (top right).
+4. Click **Load unpacked**.
+5. Select the unzipped `extension` folder.
+6. On the **PoliswagPTCAuth** card, click **Details**.
+7. Turn on **Allow in Incognito**. Each login then starts in a clean private window.
 
-Each login opens in its own **private (incognito) window**. The window closes before
-the next login starts. So every login starts with a clean profile: no cookies,
-storage or cache from earlier logins. Allow the extension in incognito first
-(`chrome://extensions` → **Details** → **Allow in Incognito**; in Firefox:
-**…** → **Allow in Private Windows**). Without that permission, the extension
-clears the PTC site's data in the normal profile before each login instead. The
-extension runs one login at a time. For parallel logins, use the Android app.
+Connect the extension to the helper:
 
-In **Settings → Input** the extension has three options:
+1. Click the PoliswagPTCAuth icon in the Chrome toolbar. If you do not see it, click
+   the puzzle icon first. The control tab opens.
+2. If the control tab shows **Grant permissions**, click it.
+3. Click **Settings**.
+4. In **Helper URL**, type the helper address.
+5. In **Worker token**, type your `WORKER_TOKEN`.
+6. Click **Save**.
 
-- **Trusted input** (Chrome, Edge, Brave; on by default): sends clicks and keystrokes through
-  `chrome.debugger` so the page sees trusted, human-timed input. The browser shows a
-  debugging infobar while a login runs. Without it, page-event input is synthetic.
-- **Manual login**: opens the login window for a person to type the credentials.
-  Recommended for Firefox/Zen, which cannot send trusted input, or when comparing a
-  human login with an automated one.
-- **Reuse bot-check cookies** (on by default): after a successful login, keeps only Imperva's
-  bot-check cookies for that route and restores them on the next login through the
-  same route. PTC session cookies are never kept.
+The top of the control tab shows **connected**. You do not have to change the other
+settings.
 
-The extension logs a **browser check** line at start, compares the HTTP User-Agent
-and Client Hints headers against the page's JavaScript fingerprint, and logs whether
-trusted input fell back to page events. Failed jobs write a sanitized page summary
-(title, visible-text slice, field flags; never field values).
+What you see when it works:
+
+- Keep the control tab open. Do not let the PC go to sleep.
+- For each login, a private window opens, and it closes when the login is complete.
+  Do not close or minimize this window.
+- Chrome shows a bar that says that the extension started debugging this browser.
+  This is normal. Do not click **Cancel** on this bar.
+- The extension does one login at a time.
+
+[`docs/advanced.md`](docs/advanced.md) explains each option in **Settings → Input**.
 
 **Firefox and Zen.** The extension also works in Firefox and Zen, with two limits:
 
@@ -163,13 +147,16 @@ To load the extension in Firefox or Zen:
 
 #### Option B: Android app
 
-1. Install `poliswag-passport-android.apk` from the release.
+1. Install `poliswag-passport-android.apk` from the Releases page.
 2. Open the app.
-3. Type the helper address and the worker token.
-4. Tap **Start**.
+3. Tap the **Settings** icon.
+4. Tap **Helper address**, type the helper address and tap **Save**.
+5. Tap **Worker token**, type your `WORKER_TOKEN` and tap **Save**.
+6. Go back to the first screen.
+7. Tap **Start**.
 
 The app shows **Connected**. The app continues to work in the background. It starts
-again after a reboot. For captchas, proxies and more, read
+again after a reboot. For the phone's permissions, captchas and proxies, read
 [`android/README.md`](android/README.md).
 
 ### 4. Done
@@ -178,6 +165,32 @@ When a worker shows connected, Dragonite's PTC logins go through that worker.
 
 You can connect more than one worker: more control tabs, more phones. The helper
 divides the logins between them.
+
+## Several logins at the same time
+
+Dragonite controls how many logins it sends and how fast. The worker does the
+logins that it gets, up to its own limit. You do not need proxies in Dragonite. The
+proxies are in the worker.
+
+```toml
+[auth.ptc]
+token_init_concurrency = 5        # logins Dragonite sends at the same time
+token_init_interval_seconds = 30  # time between logins, for each Dragonite thread
+```
+
+- **Browser extension:** it does one login at a time. Set `token_init_concurrency` to
+  the number of control tabs that you use, for example `1`.
+- **Android app:** set **Logins at once** to the same number as
+  `token_init_concurrency`.
+
+Do the logins still come one at a time? Look at the helper's log:
+
+```bash
+docker logs poliswag-passport
+```
+
+Each new login shows as a `login-code request` line. If these lines come some
+seconds apart, Dragonite sends the logins one at a time.
 
 ## Keep these running
 
@@ -195,7 +208,47 @@ Sometimes PTC shows a captcha. A person must solve it.
 - The extension moves the login tab to the front.
 - The Android app shows a notification.
 
-Solve the captcha. The login then continues.
+Solve the captcha. The login then continues. With the limits from
+[step 2](#2-connect-dragonite-to-the-helper), you have approximately 90 seconds. With
+the default limits, you have approximately 40 seconds.
+
+## Update
+
+The control tab and the Android app show a notice when a new version is available.
+
+To update the helper:
+
+1. Download the new version:
+
+   ```bash
+   docker pull ghcr.io/rubendgpedrosa/poliswagptcauth:latest
+   ```
+
+2. Remove the old container. Your data stays in the `passport-data` volume:
+
+   ```bash
+   docker rm -f poliswag-passport
+   ```
+
+3. Run the `docker run` command from [Start the helper](#1-start-the-helper) again.
+   Use the same `WORKER_TOKEN`.
+
+To update the Chrome extension:
+
+1. Download the new `poliswag-passport-extension.zip`.
+2. Unzip it into the same folder as before, and replace the files. Chrome keeps your
+   settings only if the folder is the same.
+3. Open `chrome://extensions`.
+4. Click the reload icon on the **PoliswagPTCAuth** card.
+5. Click the PoliswagPTCAuth icon in the toolbar to open the control tab.
+
+To update the Android app:
+
+1. Write down the helper address, the worker token and the proxies from **Settings**.
+2. Install the new APK.
+3. If Android refuses the new APK, uninstall the old app and install the new APK again.
+   This deletes your settings, so type them again.
+4. Open the app and tap **Start**.
 
 ## Troubleshooting
 
@@ -228,21 +281,32 @@ The control tab and the Android app show the most likely cause.
 ### The extension does not fill in the login page
 
 1. Keep the control tab open.
-2. Make sure that the extension has access to `access.pokemon.com`.
+2. If the control tab shows **Grant permissions**, click it.
+3. If the log says "login page is hidden or occluded", put the login window where no
+   other window covers it. Do not minimize it.
 
 ### Logins time out
 
-When no worker is connected, a login waits for a worker for 70 seconds. Then it
-stops. Make sure that a worker is connected.
+1. Make sure that a worker is connected. Without a worker, each login waits until the
+   time limit and then stops.
+2. If the logins stop during a captcha, increase the two time limits. See
+   [step 2](#2-connect-dragonite-to-the-helper).
 
 ### An account has a wrong password
 
-When PTC refuses a username and password, the helper keeps a record of that pair.
-After that, the helper answers `INVALID` for that pair at once and does not log in.
-Dragonite can send that account again, but no login occurs. The record stays until
-the helper restarts.
+PTC refuses an incorrect password in one of two ways:
 
-1. Correct the password in Dragonite. The helper logs in with a new password.
+- **The login page says that the password is incorrect.** The helper keeps a record of
+  that username and password. It then answers `INVALID` and does not try them again
+  until it restarts.
+- **The log shows "refused by the PTC login (HTTP 403): check the account".** The
+  helper does not keep a record. Dragonite can send the same account again and again,
+  and each refusal makes the proxy rest.
+
+To correct this:
+
+1. Log in to that account by hand to make sure that the password is correct.
+2. Correct the password in Dragonite, or disable the account in Dragonite.
 
 ## Use it away from home (Tailscale)
 
@@ -286,12 +350,16 @@ Sometimes PTC's bot check blocks a full internet connection. Then:
 
 To correct this:
 
+- **Browser extension:** Give the helper a proxy list (see
+  [Proxies for the browser extension](#proxies-for-the-browser-extension)). Or use
+  a PC on a connection that PTC accepts.
 - **Android app:** Put the phone on a different connection. Mobile data usually
   works. Or add proxies in the app. See
   [`android/README.md`](android/README.md#proxies-optional).
-- **Browser extension:** Give the helper a proxy list (see
-  [Proxies for the browser extension](#proxies-for-the-browser-extension)). Or use
-  a browser on a connection that PTC accepts.
+
+PTC blocks shared, VPN and datacenter addresses more often than home or mobile
+connections. [`docs/advanced.md`](docs/advanced.md#error-codes) explains the error
+codes.
 
 ## Proxies for the browser extension
 
@@ -314,15 +382,15 @@ login site goes through the proxy. The rest of the browser keeps its own connect
 | Firefox, Zen | Each login tab gets its own proxy. Logins run one at a time, like Chrome, so every login starts with a clean profile. |
 | Chrome, Edge, Brave | One proxy setting for the full browser. Thus the extension does one login at a time, each on the next proxy. |
 
-A proxy whose page fails to load rests for 10 minutes before it is tried again;
-when every route is resting, a login fails at once with a clear error instead of
-waiting for the helper's timeout. A job also has a local watchdog, so a lost helper
-connection cannot leave a login tab open or block the next login.
+**When a proxy rests.** A proxy gets no logins for 10 minutes in these cases:
 
-While a proxied login runs, the extension temporarily sets the browser's WebRTC IP
-handling policy to `disable_non_proxied_udp` and restores the previous value when
-the job ends, so WebRTC cannot reveal the real IP. Two challenges on the same route
-within 10 minutes rest that route for 2 minutes.
+- The login page does not load through it.
+- PTC or its bot check refuses the login.
+
+A proxy with `ROTATING` before it does not rest. When all proxies rest, each new login
+fails immediately with a clear error.
+
+Also know this:
 
 - A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
   or a SOCKS5 proxy that accepts your IP address.
@@ -333,10 +401,9 @@ within 10 minutes rest that route for 2 minutes.
 - If the extension cannot set the proxy, that login fails. The extension never
   connects without the proxy. Example: a different extension controls the proxy
   setting.
-- A proxy line can carry optional geo hints for the login tab, for example
-  `host:port TZ=Europe/London LANG=en-GB`. On Chrome/Edge/Brave the extension uses
-  CDP emulation to set the page timezone/locale and `Accept-Language` accordingly.
-  The Android app accepts the hints in its proxy list but does not emulate them.
+- To give the login page the timezone and language of the proxy, add them to the line.
+  Example: `host:port TZ=Europe/London LANG=en-GB`. This works in Chrome, Edge and
+  Brave.
 
 ---
 
@@ -365,7 +432,7 @@ Dragonite  ->  helper program on your PC (port 5090)  <-  extension in your brow
    Keep the terminal open. To stop the helper, push `Ctrl+C`.
 
 5. Install the extension. Use the procedure in
-   [Option A](#option-a-browser-extension). Do not fill in the **Helper** panel. The
+   [Option A](#option-a-chrome-extension-recommended). Do not fill in the **Helper** panel. The
    control tab finds the helper on this PC and shows **connected**.
 6. Find the address of this PC:
 
@@ -427,7 +494,7 @@ values.
 | `AUTH_SECRET` | not set | An optional password for Dragonite. When you set it, each login request must have it in an `x-auth-secret` header. |
 | `HOST` | `0.0.0.0` | The network address that the helper listens on. |
 | `PORT` | `5090` | The port that the helper listens on. |
-| `JOB_TIMEOUT_MS` | `70000` | The maximum time for a login (70 seconds). Dragonite stops a login after 60 seconds, so a longer limit has no effect. After this time, the helper stops the login. |
+| `JOB_TIMEOUT_MS` | `70000` | The maximum time for a login, in milliseconds (70 seconds). After this time, the helper stops the login. Keep it some seconds below `remote_auth_timeout_seconds` in Dragonite. Example: `115000` for 120 seconds. |
 | `LOCAL_WORKERS` | `true` (`false` in Docker) | Lets the extension on the helper's own PC connect without the token. |
 | `UPDATE_CHECK` | `true` | One time each day, the helper gets the newest version from this project's GitHub releases. When it is newer, the helper writes it in the log and tells the app and the extension. They then show an "update available" notice. Set `false` to stop the check. |
 | `PROXIES_FILE` | not set | A file with the proxy list for the workers, one proxy per line. A `LOCAL` line is the worker's own connection. The helper sends the list to each worker when it connects, and again within 30 seconds after the file changes. The workers then use this list in place of their own. |
@@ -453,17 +520,11 @@ values.
 - Without `AUTH_SECRET`, all devices that can reach port `5090` can get PTC logins
   from the helper. Keep the port on a private network.
 
-### Leak self-check
+## More information
 
-The helper exposes a read-only diagnostic endpoint at `/api/v1/echo`. It returns the
-caller's address and the browser headers it sent (never cookies or tokens). Open
-[`tools/leak_check.html`](tools/leak_check.html) in the worker browser, keep the
-default echo URL (change it to your helper's address/port), and click **Run check**.
-It reports User-Agent/Client Hints mismatches, visibility/focus/webdriver signs,
-WebRTC candidates, and whether an ICE candidate exposes an IP different from the
-echo endpoint. If the helper is on your local network, `/api/v1/echo` sees a
-private/loopback address; use a helper URL reachable through your public egress
-(for example a reverse proxy) when you want to compare public IPs.
+- [`android/README.md`](android/README.md): the Android app
+- [`docs/advanced.md`](docs/advanced.md): all extension options, error codes and
+  technical checks
 
 ## Contribute
 

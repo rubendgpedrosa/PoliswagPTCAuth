@@ -1,11 +1,14 @@
 package com.poliswag.passport
 
 import android.content.Context
+import org.json.JSONObject
 
 object PageScriptBuilder {
     private const val BRIDGE_TOKEN = "__POLISWAG_BRIDGE_NAME__"
     private const val MANUAL_TOKEN = "__POLISWAG_MANUAL__"
     private const val PROXY_CONFIG_TOKEN = "__POLISWAG_PROXY_CONFIG__"
+    private const val SCREEN_CONFIG_TOKEN = "__POLISWAG_SCREEN_CONFIG__"
+    private const val STORAGE_TOKEN = "__POLISWAG_IMPERVA_STORAGE__"
 
     @Volatile
     private var cachedTemplate: String? = null
@@ -20,13 +23,37 @@ object PageScriptBuilder {
         context: Context,
         bridgeName: String,
         manual: Boolean,
-        proxyConfigJson: String? = null
+        proxyConfigJson: String? = null,
+        reese84: String? = null
     ): String {
         val template = template(context)
+        val dm = context.applicationContext.resources.displayMetrics
+        val density = if (dm.density > 0f) dm.density.toDouble() else 1.0
+        val cssWidth = if (dm.widthPixels > 0) Math.round(dm.widthPixels / density).toDouble() else 0.0
+        val cssHeight = if (dm.heightPixels > 0) Math.round(dm.heightPixels / density).toDouble() else 0.0
+        val screenConfigJson = JSONObject()
+            .put("width", cssWidth)
+            .put("height", cssHeight)
+            .put("availWidth", cssWidth)
+            .put("availHeight", cssHeight)
+            .put("dpr", density)
+            .put("colorDepth", 24)
+            .put("pixelDepth", 24)
+            .toString()
+        val storageScript = if (!reese84.isNullOrEmpty()) {
+            // Runs on every page load: keep a newer token that the site has set.
+            "(function(){try{if(location.hostname==='access.pokemon.com'&&localStorage.getItem('reese84')===null){" +
+                "localStorage.setItem('reese84', ${JSONObject.quote(reese84)});" +
+                "}}catch(_){}})();"
+        } else {
+            ""
+        }
         return template
             .replace(BRIDGE_TOKEN, bridgeName)
             .replace(MANUAL_TOKEN, if (manual) "true" else "false")
             .replace(PROXY_CONFIG_TOKEN, proxyConfigJson ?: "null")
+            .replace(SCREEN_CONFIG_TOKEN, screenConfigJson)
+            .replace(STORAGE_TOKEN, storageScript)
     }
 
     private fun template(context: Context): String {
@@ -47,6 +74,7 @@ object PageScriptBuilder {
                 var self = __pwScope;
                 var globalThis = __pwScope;
                 var __poliswagProxyConfig = $PROXY_CONFIG_TOKEN;
+                __POLISWAG_IMPERVA_STORAGE__
                 $pageLogic
                 ;
                 $inputSim
@@ -102,7 +130,7 @@ object PageScriptBuilder {
                 // servers while keeping a native-looking RTCPeerConnection constructor.
                 try {
                   var __pwOrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
-                  if (typeof __pwOrigRTC === 'function' && !(__poliswagProxyConfig && __poliswagProxyConfig.exitIp)) {
+                  if (typeof __pwOrigRTC === 'function') {
                     var __pwSafeRTC = __pwNativeLike(function RTCPeerConnection(config) {
                       var safe = {};
                       if (config && typeof config === 'object') {
@@ -139,9 +167,87 @@ object PageScriptBuilder {
                   }
                 } catch (_) {}
                 try {
+                  var __pwScreenCfg = $SCREEN_CONFIG_TOKEN;
+                  var __pwScreenProto = window.Screen && Screen.prototype;
+                  function __pwPatchScreenNumber(prop, value) {
+                    try {
+                      if (!__pwScreenProto || typeof value !== 'number' || value <= 0) return;
+                      var current = window.screen ? window.screen[prop] : undefined;
+                      if (typeof current === 'number' && current > 0 && Math.abs(current - value) <= 1) return;
+                      var holder = {};
+                      Object.defineProperty(holder, prop, {
+                        get: function () { return value; },
+                        configurable: true
+                      });
+                      var getter = __pwNativeLike(Object.getOwnPropertyDescriptor(holder, prop).get, 'get ' + prop);
+                      Object.defineProperty(__pwScreenProto, prop, {
+                        get: getter,
+                        set: undefined,
+                        enumerable: true,
+                        configurable: true
+                      });
+                    } catch (_) {}
+                  }
+                  if (__pwScreenCfg && typeof __pwScreenCfg === 'object' && __pwScreenCfg.width > 0) {
+                    __pwPatchScreenNumber('width', __pwScreenCfg.width);
+                    __pwPatchScreenNumber('height', __pwScreenCfg.height);
+                    __pwPatchScreenNumber('availWidth', __pwScreenCfg.availWidth || __pwScreenCfg.width);
+                    __pwPatchScreenNumber('availHeight', __pwScreenCfg.availHeight || __pwScreenCfg.height);
+                    __pwPatchScreenNumber('colorDepth', __pwScreenCfg.colorDepth || 24);
+                    __pwPatchScreenNumber('pixelDepth', __pwScreenCfg.pixelDepth || 24);
+                    if (typeof __pwScreenCfg.dpr === 'number' && __pwScreenCfg.dpr > 0 &&
+                        (typeof window.devicePixelRatio !== 'number' ||
+                         Math.abs(window.devicePixelRatio - __pwScreenCfg.dpr) > 0.05)) {
+                      try {
+                        var __pwDprHolder = {};
+                        Object.defineProperty(__pwDprHolder, 'devicePixelRatio', {
+                          get: function () { return __pwScreenCfg.dpr; },
+                          configurable: true
+                        });
+                        var __pwDprGetter = __pwNativeLike(
+                          Object.getOwnPropertyDescriptor(__pwDprHolder, 'devicePixelRatio').get,
+                          'get devicePixelRatio'
+                        );
+                        Object.defineProperty(window, 'devicePixelRatio', {
+                          get: __pwDprGetter,
+                          set: undefined,
+                          enumerable: true,
+                          configurable: true
+                        });
+                      } catch (_) {}
+                    }
+                  }
+                } catch (_) {}
+                try {
+                  if (typeof window.screenX === 'number' && Math.abs(window.screenX) > 0.5) {
+                    var __pwScreenXGetter = __pwNativeLike(Object.getOwnPropertyDescriptor({
+                      get screenX() { return 0; }
+                    }, 'screenX').get, 'get screenX');
+                    Object.defineProperty(window, 'screenX', {
+                      get: __pwScreenXGetter,
+                      set: undefined,
+                      enumerable: true,
+                      configurable: true
+                    });
+                  }
+                  if (typeof window.screenY === 'number' && Math.abs(window.screenY) > 0.5) {
+                    var __pwScreenYGetter = __pwNativeLike(Object.getOwnPropertyDescriptor({
+                      get screenY() { return 0; }
+                    }, 'screenY').get, 'get screenY');
+                    Object.defineProperty(window, 'screenY', {
+                      get: __pwScreenYGetter,
+                      set: undefined,
+                      enumerable: true,
+                      configurable: true
+                    });
+                  }
+                } catch (_) {}
+                try {
                   if (window.outerWidth <= 0 || window.innerWidth > window.outerWidth) {
                     var __pwOuterWidthGetter = __pwNativeLike(Object.getOwnPropertyDescriptor({
-                      get outerWidth() { return Math.max(window.innerWidth || 0, 0); }
+                      get outerWidth() {
+                        return Math.max(window.innerWidth || 0, (__pwScreenCfg && __pwScreenCfg.width) || 0, 0);
+                      }
                     }, 'outerWidth').get, 'get outerWidth');
                     Object.defineProperty(window, 'outerWidth', {
                       get: __pwOuterWidthGetter,
@@ -152,7 +258,9 @@ object PageScriptBuilder {
                   }
                   if (window.outerHeight <= 0 || window.innerHeight > window.outerHeight) {
                     var __pwOuterHeightGetter = __pwNativeLike(Object.getOwnPropertyDescriptor({
-                      get outerHeight() { return Math.max(window.innerHeight || 0, 0); }
+                      get outerHeight() {
+                        return Math.max(window.innerHeight || 0, (__pwScreenCfg && __pwScreenCfg.height) || 0, 0);
+                      }
                     }, 'outerHeight').get, 'get outerHeight');
                     Object.defineProperty(window, 'outerHeight', {
                       get: __pwOuterHeightGetter,
@@ -428,9 +536,7 @@ object PageScriptBuilder {
                     });
                   }
                 } catch (_) {}
-                // Timezone/WebRTC alignment with the proxy's real exit. Runs before the
-                // page's own scripts; when no exit was found the relay-only guard above
-                // stays in place instead.
+                // Timezone from the proxy line's TZ= value. Runs before the page's own scripts.
                 $proxyAlign
                 try {
                   if (__pwScope.proxyAlign && __poliswagProxyConfig) {

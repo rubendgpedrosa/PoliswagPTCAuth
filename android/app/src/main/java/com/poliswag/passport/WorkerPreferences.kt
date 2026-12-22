@@ -59,6 +59,24 @@ class WorkerPreferences(context: Context) {
             prefs.edit().putBoolean(KEY_MANUAL_LOGIN, value).apply()
         }
 
+    /** Opt-in: show the background login WebView full screen instead of a 1x1 window. */
+    var fullScreenLoginWindow: Boolean
+        get() = prefs.getBoolean(KEY_FULLSCREEN_LOGIN, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_FULLSCREEN_LOGIN, value).apply()
+        }
+
+    /**
+     * Opt-in: keep WebView page storage and cache between logins. PTC cookies are
+     * still cleared before each login and restored from the per-route jar, but the
+     * shared profile can link accounts; use for a single account.
+     */
+    var persistentProfile: Boolean
+        get() = prefs.getBoolean(KEY_PERSISTENT_PROFILE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_PERSISTENT_PROFILE, value).apply()
+        }
+
     /** How many logins the user wants at once in total (see Parallel.slots for what is used). */
     var parallelLogins: Int
         get() = prefs.getInt(KEY_PARALLEL, 1).coerceIn(1, Parallel.MAX)
@@ -129,6 +147,8 @@ class WorkerPreferences(context: Context) {
         private const val KEY_PARALLEL = "parallel_logins"
         private const val KEY_REUSE_IMPERVA_COOKIES = "reuse_imperva_cookies"
         private const val KEY_MANUAL_LOGIN = "manual_login"
+        private const val KEY_FULLSCREEN_LOGIN = "fullscreen_login_window"
+        private const val KEY_PERSISTENT_PROFILE = "persistent_profile"
         private const val KEY_PROXY_COOLDOWN = "proxy_cooldown_minutes"
         private const val KEY_MEMORY_SAMPLES = "login_memory_mb"
         private const val KEY_LATEST_VERSION = "latest_version"

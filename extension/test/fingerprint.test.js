@@ -9,6 +9,7 @@ const SNAP = {
   brands: ['Chromium', 'Google Chrome', 'Not_A Brand'],
   mobile: false,
   platform: 'Linux',
+  navigatorPlatform: 'Linux x86_64',
   webdriver: false,
   hasChrome: true,
   languages: ['en-US', 'en'],
@@ -79,4 +80,74 @@ test('describe summarizes the fingerprint', () => {
   const line = fp.describe(SNAP);
   assert.match(line, /timezone=Europe\/Lisbon/);
   assert.match(line, /screen=1920x1080/);
+});
+
+test('parseAcceptLanguageHeader reads the language tags', () => {
+  assert.deepStrictEqual(fp.parseAcceptLanguageHeader('en-GB,en;q=0.9'), ['en-GB', 'en']);
+  assert.deepStrictEqual(fp.parseAcceptLanguageHeader(''), []);
+});
+
+test('compare flags Accept-Language, worker, and geometry mismatches', () => {
+  const warnings = fp.compare(
+    {
+      ...SNAP,
+      locale: 'en-GB',
+      acceptLanguage: 'de-DE,de;q=0.9',
+      worker: {
+        ua: 'Mozilla/5.0 SomethingElse',
+        platform: 'Win32',
+        hardwareConcurrency: 4,
+        language: 'de-DE',
+        languages: ['de-DE'],
+        timezone: 'America/New_York',
+        locale: 'de-DE',
+      },
+      hardwareConcurrency: 8,
+      inner: { w: 1200, h: 900 },
+      outer: { w: 1100, h: 800 },
+      screen: { w: 1000, h: 700, dpr: 0 },
+    },
+    { ...HEADERS, 'accept-language': 'de-DE,de;q=0.9' }
+  );
+  assert.ok(warnings.some((w) => w.includes('Accept-Language header differs')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker userAgent differs')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker platform differs')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker hardwareConcurrency differs')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker language differs')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker languages differ')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker timezone differs')));
+  assert.ok(warnings.some((w) => w.includes('Web Worker Intl locale differs')));
+  assert.ok(warnings.some((w) => w.includes('innerWidth is larger than outerWidth')));
+  assert.ok(warnings.some((w) => w.includes('innerHeight is larger than the screen height')));
+  assert.ok(warnings.some((w) => w.includes('devicePixelRatio')));
+});
+
+test('compare accepts matching Accept-Language, worker, and geometry values', () => {
+  const warnings = fp.compare(
+    {
+      ...SNAP,
+      locale: 'en-US',
+      worker: {
+        ua: SNAP.ua, platform: SNAP.navigatorPlatform, hardwareConcurrency: 8,
+        language: 'en-US', languages: ['en-US', 'en'], timezone: 'Europe/Lisbon', locale: 'en-US',
+      },
+      hardwareConcurrency: 8,
+      inner: { w: 1200, h: 900 },
+      outer: { w: 1400, h: 1000 },
+      screen: { w: 1920, h: 1080, dpr: 1 },
+    },
+    { ...HEADERS, 'accept-language': 'en-US,en;q=0.9' }
+  );
+  assert.deepStrictEqual(warnings, []);
+});
+
+test('compareRoute flags timezone and language mismatches against proxy hints', () => {
+  const warnings = fp.compareRoute(
+    { ...SNAP, timezone: 'Europe/Lisbon', language: 'en-US', locale: 'en-US' },
+    { timezone: 'Europe/London', locale: 'en-GB' }
+  );
+  assert.ok(warnings.some((w) => w.includes('route timezone')));
+  assert.ok(warnings.some((w) => w.includes('navigator.language')));
+  assert.ok(warnings.some((w) => w.includes('Intl locale')));
+  assert.deepStrictEqual(fp.compareRoute({ ...SNAP }, null), []);
 });

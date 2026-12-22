@@ -676,6 +676,15 @@
             </label>
             <label class="trusted-input">
               <span class="row-text">
+                <strong>OS-level input (Linux prototype)</strong> — send clicks and keys through the
+                installed native host and <code>/dev/uinput</code> instead of CDP input. Needs the
+                Linux native host setup and a focused login window; falls back to trusted input when
+                the host is unavailable. Route timezone/locale and saved storage still use the debugger.
+              </span>
+              <input id="osInput" type="checkbox" />
+            </label>
+            <label class="trusted-input">
+              <span class="row-text">
                 <strong>Manual login</strong> — open the login window, focus it and leave the form
                 alone so a person can type the credentials. The redirect is still watched, so the
                 login code goes back to Dragonite as usual. Use it to compare a human login with
@@ -685,11 +694,41 @@
             </label>
             <label class="trusted-input">
               <span class="row-text">
+                <strong>Persistent profile (normal window)</strong> — open logins in the normal,
+                non-incognito browser profile instead of a private window. PTC cookies are cleared
+                before and after each login, but page storage (also the <code>reese84</code>
+                token), cache and the shared browser profile persist, so accounts can be linked.
+                Off by default; use for a single account only.
+              </span>
+              <input id="persistentProfile" type="checkbox" />
+            </label>
+            <label class="trusted-input">
+              <span class="row-text">
                 <strong>Reuse bot-check cookies</strong> — after a successful login, keep only
-                Imperva's bot-check cookies for that route and restore them on the next login
-                through the same proxy. PTC session cookies are never kept.
+                Imperva's bot-check cookies and the <code>reese84</code> page storage token for
+                that route, and restore them on the next login through the same proxy. PTC
+                session cookies and account data are never kept.
               </span>
               <input id="reuseImpervaCookies" type="checkbox" checked />
+            </label>
+            <label class="trusted-input">
+              <span class="row-text">
+                <strong>Activate Imperva resource (experimental)</strong> — on an Error 15 page
+                that references <code>/_Incapsula_Resource</code>, ask the page to load that
+                same-origin script once before the single Error 15 reload. Off by default until
+                live PTC confirms it serves the resource.
+              </span>
+              <input id="impervaActivation" type="checkbox" />
+            </label>
+            <label class="trusted-input">
+              <span class="row-text">
+                <strong>Warm bot-check cookies in the background</strong> — while no login is
+                running, open a private background window through the next non-rotating route
+                and load the login site to pre-fill Imperva's cookies and <code>reese84</code>
+                storage for that route. Off by default; it uses proxy traffic while idle and
+                needs the extension allowed in incognito.
+              </span>
+              <input id="warmImpervaCookies" type="checkbox" />
             </label>
           </div>
         </section>
@@ -735,6 +774,10 @@
     </main>
     <script src="lib/pageLogic.js"></script>
     <script src="lib/cdpInput.js"></script>
+    <script src="lib/osInput.js"></script>
+    <script src="lib/impervaActivation.js"></script>
+    <script src="lib/warmPool.js"></script>
+    <script src="lib/profileMode.js"></script>
     <script src="lib/diag.js"></script>
     <script src="lib/helperUrl.js"></script>
     <script src="lib/version.js"></script>

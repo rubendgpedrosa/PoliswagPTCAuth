@@ -333,6 +333,51 @@
     await humanDelay(250, 600, d);
   }
 
+  function scrollMetrics(doc) {
+    try {
+      const de = doc && doc.documentElement;
+      const body = doc && doc.body;
+      const win = doc && doc.defaultView;
+      const scrollHeight = Math.max((de && de.scrollHeight) || 0, (body && body.scrollHeight) || 0);
+      const scrollTop = (de && de.scrollTop) || (body && body.scrollTop) || (win && win.scrollY) || 0;
+      return { scrollHeight, scrollTop };
+    } catch {
+      return { scrollHeight: 0, scrollTop: 0 };
+    }
+  }
+
+  // A consent form can be a long page whose Allow button only becomes usable after
+  // a full scroll. Move down in several touch/wheel-sized steps rather than one jump.
+  async function scrollConsentPage(doc, d) {
+    const h = viewportHeight();
+    if (!h) return;
+    for (let step = 0; step < 8; step++) {
+      const before = scrollMetrics(doc);
+      if (!before.scrollHeight || before.scrollTop + h >= before.scrollHeight - 4) break;
+      const advance = Math.round(h * (0.55 + d.random() * 0.2));
+      let moved = false;
+      if (d.native && typeof d.native.scroll === 'function') {
+        try {
+          const res = await d.native.scroll(0, advance);
+          if (!res || res.ok !== false) moved = true;
+        } catch {}
+      }
+      if (!moved) {
+        try {
+          const win = doc && doc.defaultView;
+          if (win && typeof win.scrollBy === 'function') {
+            win.scrollBy(0, advance);
+            moved = true;
+          }
+        } catch {}
+      }
+      if (!moved) break;
+      await humanDelay(220, 520, d);
+      const after = scrollMetrics(doc);
+      if (after.scrollTop <= before.scrollTop) break;
+    }
+  }
+
   function elementPoint(el, d) {
     let rect = null;
     try { rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null; } catch { rect = null; }
@@ -374,7 +419,7 @@
   }
 
   // Types like a person: per-character key events with human cadence (40–140 ms),
-  // occasional hesitations (350–1100 ms), and an occasional wrong neighbouring key
+  // occasional hesitations (250–700 ms), and an occasional wrong neighbouring key
   // that is noticed and backspaced. On Android with the native hook, the same
   // sequence goes through WebView.dispatchKeyEvent as trusted input.
   async function typeInto(el, text, deps) {
@@ -395,9 +440,10 @@
         if (!res || res.ok !== false) {
           // The key reaches the page through the app's main thread; the first one
           // after focus can take a few hundred ms while the input connection opens.
-          for (let i = 0; i < 6; i++) {
-            await d.sleep(50);
+          // Look before each wait: the pause between keys is added by the caller.
+          for (let i = 0; i <= 20; i++) {
             if ((el.value || '').length > before) return;
+            if (i < 20) await d.sleep(15);
           }
         }
         viaNative = false;
@@ -423,7 +469,7 @@
       }
       await put(ch);
       expected += ch;
-      if (d.random() < d.pauseChance) await humanDelay(350, 1100, d);
+      if (d.random() < d.pauseChance) await humanDelay(250, 700, d);
       else await humanDelay(d.charMin || 40, d.charMax || 140, d);
     }
     // Last guard: a wrong value is a failed login, so set it right if it drifted.
@@ -523,7 +569,7 @@
   // is a tap or typed input.
   async function focusField(el, d) {
     if (!(await tap(el, d))) return false;
-    await humanDelay(150, 500, d);
+    await humanDelay(100, 300, d);
     const doc = el.ownerDocument;
     // A native tap can miss focus on some WebViews; focus the field so the keys
     // land in it instead of the previous element.
@@ -543,26 +589,81 @@
       // Email step only: fill and submit, then wait for the password step.
       if (!(await focusField(email, d))) return false;
       await typeInto(email, username, d);
-      await humanDelay(500, 1500, d);
+      await humanDelay(300, 900, d);
       if (!(await submitForm(formOf(email), d))) return false;
       passwordEl = await waitFor(() => findPassword(doc), 10000, d);
       if (!passwordEl) return false;
-      await humanDelay(300, 900, d);
+      await humanDelay(200, 600, d);
     } else {
       if (!(await focusField(email, d))) return false;
       await typeInto(email, username, d);
-      await humanDelay(300, 900, d);
+      await humanDelay(200, 600, d);
     }
     if (!(await focusField(passwordEl, d))) return false;
     await typeInto(passwordEl, password, d);
-    await humanDelay(500, 1500, d);
+    await humanDelay(300, 900, d);
     return submitForm(formOf(passwordEl) || formOf(email), d);
   }
 
+  function isConsentCheckbox(el) {
+    if (!el) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    const type = String((el.getAttribute && el.getAttribute('type')) || el.type || '').toLowerCase();
+    const role = String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+    return (tag === 'input' && type === 'checkbox') || role === 'checkbox';
+  }
+
+  function consentChecked(el) {
+    return !!(el && (el.checked === true ||
+      (el.getAttribute && el.getAttribute('aria-checked') === 'true')));
+  }
+
+  function findConsentCheckbox(doc) {
+    if (!doc) return null;
+    const explicit = firstVisible(doc,
+      'input#accept[type="checkbox"], input[name="accept"][type="checkbox"], #accept[role="checkbox"]');
+    if (explicit) return explicit;
+    const accept = firstVisible(doc, '#accept');
+    return isConsentCheckbox(accept) ? accept : null;
+  }
+
+  function findConsentAllow(doc) {
+    if (!doc) return null;
+    const allow = firstVisible(doc, '[name="allow_submit"]');
+    if (allow) return allow;
+    const submit = firstVisible(doc, 'button[type="submit"], input[type="submit"]');
+    if (submit) return submit;
+    const accept = firstVisible(doc, '#accept');
+    return accept && !isConsentCheckbox(accept) ? accept : null;
+  }
+
+  async function waitConsentClickable(doc, d, timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    let allow = findConsentAllow(doc);
+    while (allow && isDisabled(allow) && Date.now() < deadline) {
+      await scrollIntoReach(allow, d);
+      await humanDelay(180, 420, d);
+      allow = findConsentAllow(doc) || allow;
+    }
+    return allow && !isDisabled(allow) ? allow : null;
+  }
+
   async function clickConsent(doc, deps) {
-    const allow = firstVisible(doc, '#accept, [name="allow_submit"], button[type="submit"], input[type="submit"]');
+    const d = depsOrDefault(deps);
+    if (!doc) return false;
+    let checkbox = findConsentCheckbox(doc);
+    if (checkbox && !consentChecked(checkbox)) {
+      const ok = await tap(checkbox, d);
+      if (!ok) return false;
+      await humanDelay(220, 650, d);
+      checkbox = findConsentCheckbox(doc) || checkbox;
+      if (!consentChecked(checkbox)) return false;
+    }
+    if (!findConsentAllow(doc)) return !!checkbox;
+    await scrollConsentPage(doc, d);
+    const allow = await waitConsentClickable(doc, d, 4000);
     if (!allow) return false;
-    return tap(allow, deps);
+    return tap(allow, d);
   }
 
   const api = {

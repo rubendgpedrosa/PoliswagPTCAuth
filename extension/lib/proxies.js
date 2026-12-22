@@ -145,6 +145,17 @@
     return `${proxy.scheme}://${hostPort(proxy)}`;
   }
 
+  // Accept-Language value for a route's locale hint. A bare language such as "en"
+  // must not repeat itself ("en;q=0.9" would be malformed-ish and looks odd).
+  function acceptLanguage(locale) {
+    if (!locale) return '';
+    const tag = String(locale).trim();
+    if (!tag) return '';
+    const primary = tag.split('-')[0];
+    if (!primary || primary.toLowerCase() === tag.toLowerCase()) return tag;
+    return `${tag},${primary};q=0.9`;
+  }
+
   // Chrome: a PAC script that sends only the PTC login site through the proxy, so the
   // rest of the browser keeps its own connection.
   function pacScript(proxy) {
@@ -165,7 +176,7 @@
     return info;
   }
 
-  const api = { parseLine, parseList, label, routeOf, pacScript, firefoxProxyInfo };
+  const api = { parseLine, parseList, label, routeOf, acceptLanguage, pacScript, firefoxProxyInfo };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.proxies = api;
 })(typeof self !== 'undefined' ? self : globalThis);

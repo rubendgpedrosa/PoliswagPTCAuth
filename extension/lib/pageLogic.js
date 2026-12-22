@@ -41,6 +41,86 @@
     'blocked by our security service',
   ];
 
+  // Imperva reports its edge error code as edet=<n> in the block URL/HTML. The
+  // codes below follow the Incapsula error table; the categories tell a worker
+  // whether a failure is an IP/WAF refusal, rate limiting, a captcha or a proxy
+  // problem, so route handling and logs do not treat every block the same.
+  const IMPERVA_ERROR_CODES = {
+    3: { reason: 'error processing the request', category: 'edge' },
+    4: { reason: 'the request could not be fully read', category: 'edge' },
+    5: { reason: 'error processing the server response', category: 'edge' },
+    8: { reason: 'the proxy failed to connect (TCP reset)', category: 'proxy' },
+    9: { reason: 'error code 9', category: 'edge' },
+    12: { reason: 'captcha', category: 'challenge' },
+    14: { reason: 'blocked by the security service', category: 'blocked' },
+    15: { reason: 'general bot protection', category: 'blocked' },
+    16: { reason: 'IP permanently blocked', category: 'blocked' },
+    17: { reason: 'IP rate-limited', category: 'rate_limited' },
+    18: { reason: 'the site cannot be served', category: 'edge' },
+    20: { reason: 'the proxy failed to connect (TCP timeout)', category: 'proxy' },
+    22: { reason: 'the proxy failed to resolve the site', category: 'proxy' },
+    23: { reason: 'the proxy failed to resolve the site (duplicate host names)', category: 'proxy' },
+    24: { reason: 'the proxy failed to resolve the site (invalid CNAME)', category: 'proxy' },
+    26: { reason: 'the proxy failed to connect (SSL failed)', category: 'proxy' },
+    29: { reason: 'SSL is not supported', category: 'proxy' },
+    30: { reason: 'the proxy has no web server IP', category: 'proxy' },
+    31: { reason: 'port not supported', category: 'proxy' },
+    32: { reason: 'the proxy failed to connect', category: 'proxy' },
+    33: { reason: 'timeout reading the request body', category: 'proxy' },
+    35: { reason: 'the origin certificate is not valid', category: 'edge' },
+    36: { reason: 'the site needs IPv6', category: 'edge' },
+    37: { reason: 'the origin server is reserved for another account', category: 'edge' },
+    38: { reason: 'the domain was blacklisted', category: 'edge' },
+    39: { reason: 'the domain points to the wrong DNS records', category: 'edge' },
+    40: { reason: 'the origin SSL certificate is for a different domain', category: 'edge' },
+    41: { reason: 'the site does not support non-SNI connections', category: 'edge' },
+    42: { reason: 'the site requires a client certificate', category: 'edge' },
+    43: { reason: 'too many simultaneous connections', category: 'edge' },
+    44: { reason: 'CDN loop detected', category: 'edge' },
+  };
+
+  // Pull the Imperva/Incapsula error code out of a URL, page HTML or visible text.
+  // Returns null when the page is not an Imperva error page, so callers can keep
+  // normal block wording unchanged when no edet= code is present.
+  function parseImpervaError(html, url, visibleText) {
+    const sources = [url, html, visibleText]
+      .filter((value) => typeof value === 'string' && value.length > 0);
+    let code = '';
+    for (const source of sources) {
+      const match = /(?:[?&]|\b)edet=(\d+)/i.exec(source);
+      if (match) { code = match[1]; break; }
+    }
+    if (!code) {
+      // Errors 15, 16 and 17 share the "security service" sentence: read the number first.
+      const text = sources.join('\n');
+      const match = /\berror\s*(1[567])\b/i.exec(text);
+      if (match) code = match[1];
+      else if (/blocked by our security service/i.test(text)) code = '15';
+    }
+    if (!code) return null;
+    const known = IMPERVA_ERROR_CODES[code];
+    return {
+      code,
+      reason: known ? known.reason : 'unknown Imperva error',
+      category: known ? known.category : 'edge',
+    };
+  }
+
+  // PTC's own 403 (bad account) also passes through Imperva and carries x-iinfo, but only
+  // an edge block has B15 there and no charset. Same rule as Protocol.blockReason (Android).
+  function isPtcRefusal(status, headers) {
+    const iinfo = (headers && headers['x-iinfo']) || '';
+    const type = (headers && headers['content-type']) || '';
+    return status === 403 && iinfo !== '' && !(/\bB15\b/.test(iinfo) && !/charset/i.test(type));
+  }
+
+  // Error 15 is sometimes Imperva's JS-check interstitial rather than a final
+  // refusal. Workers may reload once after the challenge script runs; other codes
+  // (permanent IP block, rate limit, captcha) are handled without an automatic retry.
+  function isRetryableImpervaError(info) {
+    return !!(info && info.code === '15');
+  }
+
   // hCaptcha draws its widget and its challenge inside a cross-origin
   // newassets.hcaptcha.com iframe, so none of its wording reaches visibleText or this
   // document's HTML: a page carrying one cannot be recognised by text at all. What this
@@ -66,6 +146,49 @@
     const host = url.hostname.toLowerCase();
     if (host !== 'hcaptcha.com' && !host.endsWith('.hcaptcha.com')) return false;
     return url.pathname.includes('hcaptcha.html');
+  }
+
+  // Imperva's activation script/resource lives on the login origin at
+  // /_Incapsula_Resource (case-insensitive). Workers only ever load that exact
+  // same-origin path; anything else is refused so a page cannot make us inject an
+  // arbitrary script or follow a redirect to another host.
+  function normalizeImpervaResourceUrl(rawUrl, baseUrl) {
+    if (typeof rawUrl !== 'string') return '';
+    const candidate = rawUrl.trim().replace(/&amp;/g, '&');
+    if (!candidate || candidate.length > 1200) return '';
+    let parsed;
+    try {
+      parsed = new URL(candidate, baseUrl || 'https://access.pokemon.com/');
+    } catch {
+      return '';
+    }
+    if (parsed.protocol !== 'https:') return '';
+    if (parsed.hostname.toLowerCase() !== 'access.pokemon.com') return '';
+    if (parsed.username || parsed.password) return '';
+    const path = parsed.pathname.toLowerCase();
+    if (path !== '/_incapsula_resource' && !path.startsWith('/_incapsula_resource/')) return '';
+    return parsed.href;
+  }
+
+  function isImpervaResourceUrl(rawUrl, baseUrl) {
+    return normalizeImpervaResourceUrl(rawUrl, baseUrl) !== '';
+  }
+
+  // Finds the first same-origin /_Incapsula_Resource reference in page HTML (for
+  // example a script src or an inline string). Returns the absolute URL or ''.
+  function findImpervaResource(html, baseUrl) {
+    if (typeof html !== 'string' || html.length === 0) return '';
+    const re = /(?:https?:\/\/[^\s"'<>]+)?\/_incapsula_resource(?:\?[^"'\s<>]*)?/ig;
+    let match;
+    let seen = 0;
+    while ((match = re.exec(html)) && seen < 5) {
+      seen += 1;
+      let candidate = match[0].replace(/&amp;/g, '&').replace(/[),;]+$/, '');
+      if (candidate.startsWith('//')) candidate = `https:${candidate}`;
+      const url = normalizeImpervaResourceUrl(candidate, baseUrl);
+      if (url) return url;
+    }
+    return '';
   }
 
   // A short, value-free summary of an unrecognized or failed page for worker logs.
@@ -163,6 +286,8 @@
 
   const api = {
     extractLoginCode, classifyPage, createStuckDetector, isLoadFailure, isHCaptchaRequest, describePage,
+    parseImpervaError, isPtcRefusal, isRetryableImpervaError,
+    normalizeImpervaResourceUrl, isImpervaResourceUrl, findImpervaResource,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;

@@ -2,6 +2,11 @@
 
 This app makes an Android phone or box into a **worker** for PoliswagPTCAuth.
 
+> [!NOTE]
+> We recommend the Chrome extension for most users. See the
+> [main README](../README.md#option-a-chrome-extension-recommended). Use this app when
+> you have no PC that stays on, or when you want logins through mobile data.
+
 1. The helper sends PTC logins to the app.
 2. The app does each login in a built-in browser.
 3. The app sends the login code back to the helper.
@@ -26,15 +31,16 @@ for example a scanner device that runs the game.
 1. Install the APK.
 2. Open **PoliswagPTCAuth**.
 3. When the app asks, allow notifications.
-4. In **Helper address**, type the helper's address. Example:
+4. Tap the **Settings** icon.
+5. Tap **Helper address**, type the helper's address and tap **Save**. Example:
    `ws://192.168.1.10:5090/ws`.
-5. In **Worker Token**, type the helper's `WORKER_TOKEN`.
-6. Tap **Allow background page window**, then turn on "Display over other apps".
-   This step is optional, but we recommend it. See
-   [Good to know](#good-to-know).
-7. Tap **Turn off battery saving for this app**. This stops Android from putting
-   the app to sleep.
-8. Tap **Start**.
+6. Tap **Worker token**, type the helper's `WORKER_TOKEN` and tap **Save**.
+7. Tap **Battery saving**, then allow the app to run without limits. When this is
+   correct, the row shows **Off**.
+8. Tap **Background page window**, then turn on "Display over other apps". This step is
+   optional, but we recommend it. See [Good to know](#good-to-know).
+9. Go back to the first screen.
+10. Tap **Start**.
 
 The status at the top shows **Connected** with a green dot. You do not have to do
 more. A permanent notification shows that the app runs.
@@ -69,11 +75,23 @@ go through the phone's own connection.
   the app that you use. The login page then operates like a page in a normal, open
   browser. This can decrease the number of bot checks. Without the permission, the
   app also works, but the page is fully hidden.
+- **Full-screen login window.** In Settings, **Full-screen login window** shows the
+  background login page full screen instead of the 1-pixel window. It needs "Display
+  over other apps". The window covers other apps while a login runs. On Android 12
+  and newer, the other apps also do not react to touch during that time. For captchas and
+  manual login the app still opens its normal login screen. Off by default.
+- **Persistent profile.** In Settings, **Persistent profile** keeps WebView page
+  storage, cache and history between logins. Cookies are still cleared before each
+  login and the per-route Imperva cookie jar is still restored, but the
+  shared WebView profile can link accounts; use it for a single account only. The
+  `reese84` page token stays in the profile and can move from one proxy to the next.
+  Off by default.
 - **Browser check.** When a job starts, the event log names the Android System
   WebView version and whether the page looks like Chrome (User-Agent, Client Hints,
-  `navigator.webdriver`, visible automation names, page visibility). Warnings there
-  point to the cause of bot-check trouble. If the WebView is too old, the log says
-  to update **Android System WebView** from the Play Store.
+  `navigator.webdriver`, visible automation names, page visibility, screen/window
+  geometry, page vs Web Worker navigator/locale/timezone, and the expected proxy
+  timezone). Warnings there point to the cause of bot-check trouble. If the WebView
+  is too old, the log says to update **Android System WebView** from the Play Store.
 - **Browser stealth check.** In **Settings → Device setup → Browser stealth check**
   you can run the same page script, WebView spoofing and native tap/typing path
   against a local test page. It prints the UA / Client Hints, `window.chrome`,
@@ -84,17 +102,19 @@ go through the phone's own connection.
   from `window` after capture. Small compatibility patches cover missing
   `window.chrome`, hidden/focused document state, and `navigator.webdriver`.
   Failed jobs log a value-free page summary (title, visible text slice, field flags).
-- **A clean profile for every login.** Before each login, the app deletes the
-  browser's cookies, saved site data, cache, history and form data. It also turns
+- **A clean profile for every login by default.** Before each login, the app deletes
+  the browser's cookies, saved site data, cache, history and form data. It also turns
   third-party cookies off, like a current Chrome does. One account can therefore
   not sign in as a different account. PTC's bot check always sees a first-time
-  visitor. It does not see a device that logged in many accounts.
+  visitor. With **Persistent profile** on, page storage and cache are kept instead
+  (cookies are still cleared); see above.
 - **Manual login.** Turn on **Manual login** in Settings to leave the login form to a
   person. The app opens its login screen and notification; type the credentials
   yourself. It is the most natural option for a route with frequent bot checks.
 - **Reuse bot-check cookies.** **Reuse bot-check cookies** is on by default in Settings: it
-  keep only Imperva's bot-check cookies for a route after a successful login and put
-  them back (HTTP-only, secure, same-site) on the next login through that route.
+  keeps only Imperva's bot-check cookies and the `reese84` page storage token for a
+  route after a successful login and puts them back (HTTP-only, secure, same-site;
+  storage restored at document start) on the next login through that route.
 - **Update notice.** When a newer version is available, a yellow line shows below
   the app's name. Tap the line to open the download page. The app does not do this
   check itself. The helper does the check one time each day and tells the app. The
@@ -105,8 +125,11 @@ go through the phone's own connection.
 ## If logins fail
 
 - **The page shows an error in place of the login form** (often "Error 15"). PTC's
-  bot check blocks the phone's connection. Put the phone on a different connection.
-  Mobile data usually works. Or add proxies (see below).
+  bot check blocks the phone's connection. If the page has HTTP status 403, 429 or
+  503, the app ends the login immediately. If an Error 15 page has a different status,
+  the app reloads the page one time. If the page is still blocked, the app ends the
+  login. Put the phone on a different connection. Mobile data usually works. Or add
+  proxies (see below).
 - **The event log shows "bot-check page with no captcha".** PTC showed its
   "Pardon Our Interruption" page, but no captcha came. Nobody can solve this page.
   Thus the app ends the login after 15 seconds and does not call you. A proxy that
@@ -128,8 +151,8 @@ The screen closes automatically when the login is complete.
 
 ## Proxies (optional)
 
-To send PTC logins through proxies, type them in the **Proxies** box. Type one
-proxy on each line. Each login uses the next proxy on the list. The app skips a
+To send PTC logins through proxies, tap **Proxies** in Settings. Type
+one proxy on each line. Each login uses the next proxy on the list. The app skips a
 proxy that rests after a failure. Keep the box empty to connect without a proxy.
 
 ```text
@@ -145,23 +168,17 @@ user-session-{session}:pass@host:port
 - `LOCAL` is the phone's own connection. It takes its turn with the proxies.
 - `ROTATING` before a proxy tells the app that the proxy changes its IP address
   automatically. Use it for a provider that gives one address for many IP
-  addresses. A rotating proxy does not rest after a failure, and the app skips the
-  exit-IP lookup/timezone/WebRTC rewrite for it (the relay-only WebRTC guard stays).
+  addresses. A rotating proxy does not rest after a failure.
 - A proxy whose username or password contains `{session}` is resolved per worker
   and route to a stable token, for providers whose sticky-session syntax uses the
   username or password (for example `user-session-{session}:pass@host:port` or
   `user-sessid-{session}:pass@host:port`). Put it without `ROTATING` so a failed
   route rests normally. Check your provider's sticky-session format; if it uses a
   separate sticky endpoint/port instead, enter that endpoint directly.
-- When a proxy is used, the app asks a public geo-IP service (`ipwho.is`, fallback
-  `ipinfo.io`) through that proxy for its exit IP and timezone (or uses the optional
-  `tz=Europe/Lisbon` annotation on the proxy line). Before the page loads it aligns
-  `Intl`/`Date` timezone and rewrites WebRTC ICE/SDP candidates to that exit IP.
-  The event log shows the exit IP/timezone it saw, or that the lookup failed; if no
-  exit IP was found, the relay-only WebRTC guard stays in place. Rotating proxies
-  that change IP between connections can still mismatch the lookup vs the page
-  request, so use sticky sessions or same-timezone exits when possible. Locale and
-  `Accept-Language` still come from the phone; a device VPN gives full alignment.
+- The app does not look up the IP address or the timezone of the proxy.
+- To give the login page the timezone of the proxy, add `TZ=` to the line. Example:
+  `host:port TZ=Europe/Lisbon`. Without it, the page uses the timezone of the phone.
+- The app blocks direct WebRTC connections, so the page cannot see your real IP address.
 - If the helper has a proxy list (`PROXIES_FILE`), the helper sends it to the app.
   The app then uses that list in place of the **Proxies** box. The event log shows
   each new list.
@@ -191,10 +208,10 @@ turn. It does not wait between logins.
 
 | Setting | Range | Default | What it does |
 |---|---|---|---|
-| Logins at once, in total | 1 to 100 | 1 | The maximum number of logins that the phone does at the same time. |
-| Rest a proxy or IP after it fails | 0 to 1440 min | 10 | The time that a failed proxy (or the phone's own connection) gets no logins. 0 turns the rest off. |
+| Logins at once | 1 to 100 | 1 | The maximum number of logins that the phone does at the same time. |
+| Rest a failed route | 0 to 1440 min | 10 | The time that a failed proxy (or the phone's own connection) gets no logins. 0 turns the rest off. |
 
-Set **Logins at once, in total** to the same number as Dragonite's
+Set **Logins at once** to the same number as Dragonite's
 `token_init_concurrency`.
 
 Examples:
@@ -208,8 +225,9 @@ Examples:
 ### Rest after a failure
 
 A proxy fails when the login page does not load through it. Possible causes: the
-proxy does not work, is too slow, or refuses its username or password. When PTC
-refuses a login, the proxy does not fail.
+proxy does not work, is too slow, or refuses its username or password. A proxy also
+fails when PTC or its bot check refuses the login (HTTP 403, 429 or 503). If PTC
+refuses an account on the phone's own connection, that connection does not rest.
 
 - A failed proxy gets no logins for the set time. The other proxies do its logins.
 - A proxy with `ROTATING` before it does not rest. Its next login gets a new IP

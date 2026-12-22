@@ -8,6 +8,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -68,6 +69,10 @@ class WebViewJobRunner(
     private val reuseImpervaCookies: Boolean = false,
     /** Leave the login form to a person, as the extension's manual login does. */
     private val manualLogin: Boolean = false,
+    /** Opt-in: show the background overlay full screen instead of a clipped 1x1 window. */
+    private val fullScreenLoginWindow: Boolean = false,
+    /** Opt-in: keep WebView page storage/cache between logins (single-account use). */
+    private val persistentProfile: Boolean = false,
     private val onResult: (result: JobResult) -> Unit,
     private val onChallenge: (jobId: String, session: ChallengeSession) -> Unit,
     private val onStateChange: (jobId: String, state: String) -> Unit,
@@ -95,6 +100,11 @@ class WebViewJobRunner(
     private var requestHeadersLogged = false
     private var mainFrameHeaders: Map<String, String> = emptyMap()
     private var engineLabel = "android-webview"
+    private var impervaStorageToken: String? = null
+    private var restoredImpervaState: ImpervaCookies.State? = null
+    private var impervaReloadScheduled = false
+    private var impervaReloaded = false
+    private var expectedTimezone = ""
     var lastState: String? = null
         private set
 
@@ -116,17 +126,7 @@ class WebViewJobRunner(
     }
 
     fun start() {
-        val p = proxy
-        if (p == null || p.rotating) {
-            mainHandler.post { startOnMain(null) }
-        } else {
-            Thread {
-                val profile = ProxyProfileLookup.fetch(p)
-                mainHandler.post {
-                    if (!finished) startOnMain(profile)
-                }
-            }.start()
-        }
+        mainHandler.post { startOnMain() }
     }
 
     fun cancel() {
@@ -138,7 +138,7 @@ class WebViewJobRunner(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startOnMain(profile: ProxyProfile?) {
+    private fun startOnMain() {
         if (finished) return
         // The page script reports back through a web message listener. Without it the
         // job could never finish, so fail now instead of hanging until the timeout.
@@ -153,35 +153,28 @@ class WebViewJobRunner(
             return
         }
 
-        if (proxy != null) {
-            if (proxy.rotating) {
-                onLog("job ${Protocol.shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only")
-            } else if (profile != null) {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit ${profile.exitIp} (${profile.timezone})")
-            } else if (proxy.timezone.isNotBlank()) {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; using timezone ${proxy.timezone}")
-            } else {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; timezone/WebRTC alignment skipped")
-            }
+        // Only the proxy line's own TZ= value: nothing but the login goes through the proxy.
+        expectedTimezone = proxy?.timezone.orEmpty()
+        val proxyConfigJson = expectedTimezone.ifEmpty { null }
+            ?.let { JSONObject().put("timezone", it).toString() }
+        val impervaState = if (reuseImpervaCookies) {
+            ImpervaCookies.takeState(Proxies.routeOf(proxy))
+        } else {
+            ImpervaCookies.State(emptyList(), null)
         }
-        val proxyConfigJson = proxy?.let { p ->
-            val timezone = p.timezone.ifEmpty { profile?.timezone.orEmpty() }
-            val exitIp = profile?.exitIp.orEmpty()
-            if (timezone.isEmpty() && exitIp.isEmpty()) {
-                null
-            } else {
-                try {
-                    JSONObject()
-                        .put("timezone", timezone)
-                        .put("exitIp", exitIp)
-                        .toString()
-                } catch (_: Exception) {
-                    null
-                }
-            }
+        restoredImpervaState = impervaState
+        if (impervaState.cookies.isNotEmpty() || !impervaState.storageToken.isNullOrEmpty()) {
+            val storageNote = if (!impervaState.storageToken.isNullOrEmpty()) " and reese84 storage" else ""
+            onLog("job ${Protocol.shortId(job.id)} — reusing ${impervaState.cookies.size} Imperva cookies$storageNote for this route")
         }
         val combinedScript = try {
-            PageScriptBuilder.loadCombinedScript(appContext, bridgeName, manualLogin, proxyConfigJson)
+            PageScriptBuilder.loadCombinedScript(
+                appContext,
+                bridgeName,
+                manualLogin,
+                proxyConfigJson,
+                impervaState.storageToken
+            )
         } catch (e: Exception) {
             finishWithResult(Protocol.STATUS_ERROR, null, "failed to load page script: ${e.message}")
             return
@@ -202,6 +195,13 @@ class WebViewJobRunner(
         val dm = appContext.resources.displayMetrics
         pageWidth = if (dm.widthPixels > 0) dm.widthPixels else 1080
         pageHeight = if (dm.heightPixels > 0) dm.heightPixels else 1920
+        if (fullScreenLoginWindow) {
+            if (Settings.canDrawOverlays(appContext)) {
+                onLog("job ${Protocol.shortId(job.id)} — full-screen login window on (non-focusable overlay)")
+            } else {
+                onLog("job ${Protocol.shortId(job.id)} — full-screen login window needs \"Display over other apps\"; using the in-memory layout")
+            }
+        }
         placeOffScreen(wv)
 
         val settings = wv.settings
@@ -268,6 +268,33 @@ class WebViewJobRunner(
                 }
                 "native" -> handleNativeRequest(view, msg, replyProxy)
                 "fingerprint" -> handleFingerprint(msg)
+                "storage-state" -> {
+                    val token = msg.optString("reese84", "")
+                    if (token.isNotEmpty()) impervaStorageToken = token
+                }
+                "imperva-js-check" -> {
+                    val code = msg.optString("code", "15")
+                    val reason = msg.optString("reason", "general bot protection")
+                    when {
+                        impervaReloaded -> finishWithResult(
+                            Protocol.STATUS_ERROR,
+                            null,
+                            "blocked by Imperva (Error $code: $reason)",
+                            routeFailed = true
+                        )
+                        impervaReloadScheduled -> {}
+                        else -> {
+                            impervaReloadScheduled = true
+                            onLog("job ${Protocol.shortId(job.id)} — Error 15 page; waiting for Imperva JS check before reload")
+                            mainHandler.postDelayed({
+                                if (finished || webView !== view) return@postDelayed
+                                impervaReloaded = true
+                                onLog("job ${Protocol.shortId(job.id)} — reloading after Imperva JS check")
+                                view.reload()
+                            }, 2500L)
+                        }
+                    }
+                }
                 "state" -> {
                     val state = msg.optString("state", "")
                     if (state.isNotEmpty()) {
@@ -461,6 +488,13 @@ class WebViewJobRunner(
                 )
             }
 
+            override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) {
+                // The Error 15 page answered a form POST: the reload loads nothing, so end
+                // the login here instead of at the local timeout.
+                dontResend.sendToTarget()
+                finishWithResult(Protocol.STATUS_ERROR, null, "blocked by Imperva after the form was sent", routeFailed = true)
+            }
+
             override fun onReceivedHttpError(
                 view: WebView,
                 request: WebResourceRequest,
@@ -478,10 +512,10 @@ class WebViewJobRunner(
                         .filterKeys { it.lowercase() in setOf("content-type", "content-length", "x-cdn", "x-iinfo", "server") }
                     WorkerState.log("job ${Protocol.shortId(job.id)} — HTTP $code on ${request.method} ${request.url.path} headers: $picked")
                     val reason = Protocol.blockReason(code, errorResponse.responseHeaders.orEmpty())
-                    // A 403 from the PTC login itself (bad account/credentials) is not a
-                    // route failure: resting the phone's only connection would block
-                    // the next valid account. Edge blocks, 429 and 503 still rest it.
-                    val routeFailed = !(code == 403 && reason.startsWith("refused by the PTC login"))
+                    // Every refusal rests the proxy (WorkerService skips rotating ones). Only
+                    // the phone's own connection keeps going after PTC refuses an account:
+                    // a rest there would block the next valid account.
+                    val routeFailed = proxy != null || !reason.startsWith("refused by the PTC login")
                     finishWithResult(
                         Protocol.STATUS_ERROR,
                         null,
@@ -502,29 +536,34 @@ class WebViewJobRunner(
 
         mainHandler.postDelayed(timeoutRunnable, localTimeoutMs)
 
-        // Every login starts with a clean profile: no cookie, web storage, cache,
-        // history or form data may survive from the previous login, or the next
-        // account could be seen as the previous one (or as the same visitor by the
-        // bot check). The wipe finishes before the page loads.
+        // Every login starts with a clean profile by default: no cookie, web storage,
+        // cache, history or form data may survive from the previous login, or the next
+        // account could be seen as the previous one. The opt-in persistent profile
+        // keeps page storage/cache/history but still clears cookies before each login.
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
         // A current Chrome blocks third-party cookies by default; match that.
         cookieManager.setAcceptThirdPartyCookies(wv, false)
-        try {
-            wv.clearHistory()
-            wv.clearFormData()
-            val db = WebViewDatabase.getInstance(appContext)
-            db.clearFormData()
-            db.clearHttpAuthUsernamePassword()
-        } catch (_: Exception) {
+        if (persistentProfile) {
+            onLog("job ${Protocol.shortId(job.id)} — persistent profile: keeping page storage and cache; PTC cookies are still cleared")
+        } else {
+            try {
+                wv.clearHistory()
+                wv.clearFormData()
+                val db = WebViewDatabase.getInstance(appContext)
+                db.clearFormData()
+                db.clearHttpAuthUsernamePassword()
+            } catch (_: Exception) {
+            }
+            WebStorage.getInstance().deleteAllData()
+            wv.clearCache(true)
         }
-        WebStorage.getInstance().deleteAllData()
-        wv.clearCache(true)
         cookieManager.removeAllCookies {
             if (reuseImpervaCookies) {
-                val kept = ImpervaCookies.take(Proxies.routeOf(proxy))
+                val state = restoredImpervaState
+                restoredImpervaState = null
+                val kept = state?.cookies.orEmpty()
                 for (pair in kept) cookieManager.setCookie(ImpervaCookies.URL, ImpervaCookies.setCookieHeader(pair))
-                if (kept.isNotEmpty()) onLog("job ${Protocol.shortId(job.id)} — reusing ${kept.size} Imperva cookies for this route")
             }
             cookieManager.flush()
             applyProxyThen {
@@ -575,12 +614,13 @@ class WebViewJobRunner(
         if (overlayHost == null && Settings.canDrawOverlays(appContext)) {
             try {
                 val host = FrameLayout(appContext)
-                // Debug builds can show the login page full screen, so a person can watch
-                // it: adb shell settings put global poliswag_visible_login 1. Off by
-                // default, so it never covers the game on a scanning phone.
-                val visible = appContext.applicationInfo.flags and
+                // The opt-in setting (or a debug build's poliswag_visible_login global)
+                // shows the login page full screen. The default stays a 1x1 window so it
+                // never covers the game on a scanning phone.
+                val debugVisible = appContext.applicationInfo.flags and
                     android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 &&
                     Settings.Global.getString(appContext.contentResolver, "poliswag_visible_login") == "1"
+                val visible = LoginWindow.useFullScreen(fullScreenLoginWindow, debugVisible)
                 val size = if (visible) WindowManager.LayoutParams.MATCH_PARENT else 1
                 val params = WindowManager.LayoutParams(
                     size,
@@ -698,11 +738,73 @@ class WebViewJobRunner(
         }
         val inner = msg.optJSONObject("inner")
         val outer = msg.optJSONObject("outer")
+        val screen = msg.optJSONObject("screen")
         if (inner != null && outer != null) {
             if (outer.optInt("w") <= 0 || outer.optInt("h") <= 0 ||
                 outer.optInt("w") < inner.optInt("w") || outer.optInt("h") < inner.optInt("h")) {
                 warnings.add("window outer size is smaller than the viewport")
             }
+        }
+        if (screen != null) {
+            val sw = screen.optDouble("w", 0.0)
+            val sh = screen.optDouble("h", 0.0)
+            if (sw <= 0 || sh <= 0) {
+                warnings.add("screen size is missing")
+            } else if (inner != null) {
+                if (inner.optInt("w") > sw + 1) warnings.add("viewport width is larger than the screen")
+                if (inner.optInt("h") > sh + 1) warnings.add("viewport height is larger than the screen")
+            }
+            val dpr = screen.optDouble("dpr", 0.0)
+            val density = appContext.resources.displayMetrics.density.toDouble()
+            if (dpr > 0 && density > 0 && kotlin.math.abs(dpr - density) > 0.05) {
+                warnings.add("devicePixelRatio ${dpr} differs from display density $density")
+            }
+        }
+        if (msg.has("screenX") && !msg.isNull("screenX") &&
+            kotlin.math.abs(msg.optDouble("screenX", 0.0)) > 0.5) {
+            warnings.add("window.screenX is not 0")
+        }
+        if (msg.has("screenY") && !msg.isNull("screenY") &&
+            kotlin.math.abs(msg.optDouble("screenY", 0.0)) > 0.5) {
+            warnings.add("window.screenY is not 0")
+        }
+        val pageTimezone = msg.optString("timezone", "")
+        val pageLanguage = msg.optString("language", "")
+        val pageLocale = msg.optString("locale", "")
+        val worker = msg.optJSONObject("worker")
+        if (worker != null) {
+            val pagePlatform = msg.optString("navigatorPlatform", "")
+            val workerUa = worker.optString("ua", "")
+            if (workerUa.isNotEmpty() && workerUa != ua) warnings.add("Web Worker userAgent differs from the page")
+            val workerPlatform = worker.optString("platform", "")
+            if (workerPlatform.isNotEmpty() && pagePlatform.isNotEmpty() && workerPlatform != pagePlatform) {
+                warnings.add("Web Worker platform differs from the page")
+            }
+            if (worker.has("hardwareConcurrency") &&
+                worker.optInt("hardwareConcurrency", 0) != msg.optInt("hardwareConcurrency", 0)) {
+                warnings.add("Web Worker hardwareConcurrency differs from the page")
+            }
+            val workerLanguage = worker.optString("language", "")
+            if (workerLanguage.isNotEmpty() && pageLanguage.isNotEmpty() &&
+                !workerLanguage.equals(pageLanguage, ignoreCase = true)) {
+                warnings.add("Web Worker language differs from the page")
+            }
+            val workerLanguages = worker.optJSONArray("languages")
+                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList()
+            if (workerLanguages.isNotEmpty() && workerLanguages != languages) {
+                warnings.add("Web Worker languages differ from the page")
+            }
+            val workerTimezone = worker.optString("timezone", "")
+            if (workerTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && workerTimezone != pageTimezone) {
+                warnings.add("Web Worker timezone differs from the page")
+            }
+            val workerLocale = worker.optString("locale", "")
+            if (workerLocale.isNotEmpty() && pageLocale.isNotEmpty() && workerLocale != pageLocale) {
+                warnings.add("Web Worker Intl locale differs from the page")
+            }
+        }
+        if (expectedTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && pageTimezone != expectedTimezone) {
+            warnings.add("timezone $pageTimezone differs from the expected route timezone $expectedTimezone")
         }
         val chromeKeys = mutableListOf<String>()
         msg.optJSONArray("chromeKeys")?.let { arr ->
@@ -721,10 +823,8 @@ class WebViewJobRunner(
             "job ${Protocol.shortId(job.id)} — browser check: "
                 + if (warnings.isEmpty()) "OK" else warnings.joinToString("; ")
         )
-        val timezone = msg.optString("timezone", "")
-        val screen = msg.optJSONObject("screen")
         val signals = buildString {
-            if (timezone.isNotEmpty()) append("timezone=$timezone, ")
+            if (pageTimezone.isNotEmpty()) append("timezone=$pageTimezone, ")
             if (languages.isNotEmpty()) append("langs=${languages.joinToString(",")}, ")
             if (screen != null) {
                 append("screen=${screen.optInt("w")}x${screen.optInt("h")}@${screen.optDouble("dpr", 1.0)}, ")
@@ -1038,7 +1138,8 @@ class WebViewJobRunner(
                 ImpervaCookies.record(
                     Proxies.routeOf(proxy),
                     status == Protocol.STATUS_SUCCESS,
-                    CookieManager.getInstance().getCookie(ImpervaCookies.URL)
+                    CookieManager.getInstance().getCookie(ImpervaCookies.URL),
+                    impervaStorageToken
                 )
             }
             cleanupWebView()
