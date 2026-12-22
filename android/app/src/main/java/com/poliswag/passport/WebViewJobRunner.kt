@@ -126,17 +126,7 @@ class WebViewJobRunner(
     }
 
     fun start() {
-        val p = proxy
-        if (p == null || p.rotating) {
-            mainHandler.post { startOnMain(null) }
-        } else {
-            Thread {
-                val profile = ProxyProfileLookup.fetch(p)
-                mainHandler.post {
-                    if (!finished) startOnMain(profile)
-                }
-            }.start()
-        }
+        mainHandler.post { startOnMain() }
     }
 
     fun cancel() {
@@ -148,7 +138,7 @@ class WebViewJobRunner(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startOnMain(profile: ProxyProfile?) {
+    private fun startOnMain() {
         if (finished) return
         // The page script reports back through a web message listener. Without it the
         // job could never finish, so fail now instead of hanging until the timeout.
@@ -163,34 +153,10 @@ class WebViewJobRunner(
             return
         }
 
-        if (proxy != null) {
-            if (proxy.rotating) {
-                onLog("job ${Protocol.shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only")
-            } else if (profile != null) {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit ${profile.exitIp} (${profile.timezone})")
-            } else if (proxy.timezone.isNotBlank()) {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; using timezone ${proxy.timezone}")
-            } else {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; timezone/WebRTC alignment skipped")
-            }
-        }
-        val proxyConfigJson = proxy?.let { p ->
-            val timezone = p.timezone.ifEmpty { profile?.timezone.orEmpty() }
-            val exitIp = profile?.exitIp.orEmpty()
-            if (timezone.isEmpty() && exitIp.isEmpty()) {
-                null
-            } else {
-                try {
-                    JSONObject()
-                        .put("timezone", timezone)
-                        .put("exitIp", exitIp)
-                        .toString()
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        }
-        expectedTimezone = proxy?.timezone.orEmpty().ifEmpty { profile?.timezone.orEmpty() }
+        // Only the proxy line's own TZ= value: nothing but the login goes through the proxy.
+        expectedTimezone = proxy?.timezone.orEmpty()
+        val proxyConfigJson = expectedTimezone.ifEmpty { null }
+            ?.let { JSONObject().put("timezone", it).toString() }
         val impervaState = if (reuseImpervaCookies) {
             ImpervaCookies.takeState(Proxies.routeOf(proxy))
         } else {
