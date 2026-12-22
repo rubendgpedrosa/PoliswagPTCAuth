@@ -12,9 +12,19 @@ object ImpervaCookies {
     const val MAX_USES = 20
     const val MAX_AGE_MS = 30 * 60_000L
 
-    private val PREFIXES = listOf("visid_incap_", "incap_ses_", "nlbi_", "reese84")
+    private val PREFIXES = listOf(
+        "visid_incap_", "incap_ses_", "incap_", "nlbi_", "reese84",
+        "___utmvc", "__utmvc", "x-d-token"
+    )
 
-    private class Entry(val cookies: List<String>, val savedAt: Long, var uses: Int)
+    data class State(val cookies: List<String>, val storageToken: String?)
+
+    private class Entry(
+        val cookies: List<String>,
+        val storageToken: String?,
+        val savedAt: Long,
+        var uses: Int
+    )
 
     // shortcut: kept in this process only, so each login slot has its own; share across slots if one route serves many slots.
     private val byRoute = HashMap<String, Entry>()
@@ -34,27 +44,43 @@ object ImpervaCookies {
 
     /** The cookies to put back for this route, or empty; counts as one use. */
     @Synchronized
-    fun take(route: String, now: Long = SystemClock.elapsedRealtime()): List<String> {
-        val e = byRoute[route] ?: return emptyList()
+    fun takeState(route: String, now: Long = SystemClock.elapsedRealtime()): State {
+        val e = byRoute[route] ?: return State(emptyList(), null)
         if (now - e.savedAt > MAX_AGE_MS || e.uses >= MAX_USES) {
             byRoute.remove(route)
-            return emptyList()
+            return State(emptyList(), null)
         }
         e.uses += 1
-        return e.cookies
+        return State(e.cookies, e.storageToken)
     }
+
+    /** The cookies to put back for this route, or empty; counts as one use. */
+    @Synchronized
+    fun take(route: String, now: Long = SystemClock.elapsedRealtime()): List<String> =
+        takeState(route, now).cookies
 
     /** After a login: keep the cookies when it worked, drop them otherwise. */
     @Synchronized
-    fun record(route: String, success: Boolean, cookieHeader: String?, now: Long = SystemClock.elapsedRealtime()) {
+    fun record(
+        route: String,
+        success: Boolean,
+        cookieHeader: String?,
+        storageToken: String? = null,
+        now: Long = SystemClock.elapsedRealtime()
+    ) {
         val picked = if (success) pick(cookieHeader) else emptyList()
         if (picked.isEmpty()) {
             byRoute.remove(route)
             return
         }
+        val token = if (success && !storageToken.isNullOrBlank()) storageToken.trim() else null
         // A new set restarts the count; a reused set keeps counting toward MAX_USES.
         val old = byRoute[route]
-        byRoute[route] = if (old != null && old.cookies == picked) Entry(picked, old.savedAt, old.uses) else Entry(picked, now, 0)
+        byRoute[route] = if (old != null && old.cookies == picked && old.storageToken == token) {
+            Entry(picked, token, old.savedAt, old.uses)
+        } else {
+            Entry(picked, token, now, 0)
+        }
     }
 
     @Synchronized

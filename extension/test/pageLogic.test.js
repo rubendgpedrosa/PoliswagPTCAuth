@@ -183,6 +183,27 @@ test('isHCaptchaRequest matches only the hCaptcha frame document', () => {
   assert.strictEqual(pageLogic.isHCaptchaRequest(null), false);
 });
 
+test('parseImpervaError reads edet codes from page text, HTML, or the URL', () => {
+  assert.deepStrictEqual(pageLogic.parseImpervaError('', 'https://access.pokemon.com/?edet=15&x=1', ''),
+    { code: '15', reason: 'general bot protection', category: 'blocked' });
+  assert.deepStrictEqual(pageLogic.parseImpervaError('<p>edet=17&amp;foo=1</p>'),
+    { code: '17', reason: 'IP rate-limited', category: 'rate_limited' });
+  assert.deepStrictEqual(pageLogic.parseImpervaError('<html></html>', '', 'edet=16 ...'),
+    { code: '16', reason: 'IP permanently blocked', category: 'blocked' });
+  assert.strictEqual(pageLogic.parseImpervaError('', '', 'edet=8').category, 'proxy');
+  assert.strictEqual(pageLogic.parseImpervaError('', '', 'edet=12').category, 'challenge');
+  assert.deepStrictEqual(pageLogic.parseImpervaError('<html></html>', '', 'Access denied. Error 15'),
+    { code: '15', reason: 'general bot protection', category: 'blocked' });
+  assert.strictEqual(pageLogic.parseImpervaError('<p>Sign in</p>', 'https://access.pokemon.com/login', 'Sign in'), null);
+});
+
+test('isRetryableImpervaError allows only one JS-check candidate: Error 15', () => {
+  assert.strictEqual(pageLogic.isRetryableImpervaError({ code: '15' }), true);
+  assert.strictEqual(pageLogic.isRetryableImpervaError({ code: '16' }), false);
+  assert.strictEqual(pageLogic.isRetryableImpervaError({ code: '17' }), false);
+  assert.strictEqual(pageLogic.isRetryableImpervaError(null), false);
+});
+
 test('classifyPage recognizes additional invalid-credential wordings', () => {
   assert.strictEqual(classifyPage('<html></html>', 'Incorrect email or password.'), 'invalid');
   assert.strictEqual(classifyPage('<html></html>', 'Invalid password. Try again.'), 'invalid');

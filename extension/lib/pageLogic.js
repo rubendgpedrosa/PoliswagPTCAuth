@@ -41,6 +41,79 @@
     'blocked by our security service',
   ];
 
+  // Imperva reports its edge error code as edet=<n> in the block URL/HTML. The
+  // codes below follow the Incapsula error table; the categories tell a worker
+  // whether a failure is an IP/WAF refusal, rate limiting, a captcha or a proxy
+  // problem, so route handling and logs do not treat every block the same.
+  const IMPERVA_ERROR_CODES = {
+    3: { reason: 'error processing the request', category: 'edge' },
+    4: { reason: 'the request could not be fully read', category: 'edge' },
+    5: { reason: 'error processing the server response', category: 'edge' },
+    8: { reason: 'the proxy failed to connect (TCP reset)', category: 'proxy' },
+    9: { reason: 'error code 9', category: 'edge' },
+    12: { reason: 'captcha', category: 'challenge' },
+    14: { reason: 'blocked by the security service', category: 'blocked' },
+    15: { reason: 'general bot protection', category: 'blocked' },
+    16: { reason: 'IP permanently blocked', category: 'blocked' },
+    17: { reason: 'IP rate-limited', category: 'rate_limited' },
+    18: { reason: 'the site cannot be served', category: 'edge' },
+    20: { reason: 'the proxy failed to connect (TCP timeout)', category: 'proxy' },
+    22: { reason: 'the proxy failed to resolve the site', category: 'proxy' },
+    23: { reason: 'the proxy failed to resolve the site (duplicate host names)', category: 'proxy' },
+    24: { reason: 'the proxy failed to resolve the site (invalid CNAME)', category: 'proxy' },
+    26: { reason: 'the proxy failed to connect (SSL failed)', category: 'proxy' },
+    29: { reason: 'SSL is not supported', category: 'proxy' },
+    30: { reason: 'the proxy has no web server IP', category: 'proxy' },
+    31: { reason: 'port not supported', category: 'proxy' },
+    32: { reason: 'the proxy failed to connect', category: 'proxy' },
+    33: { reason: 'timeout reading the request body', category: 'proxy' },
+    35: { reason: 'the origin certificate is not valid', category: 'edge' },
+    36: { reason: 'the site needs IPv6', category: 'edge' },
+    37: { reason: 'the origin server is reserved for another account', category: 'edge' },
+    38: { reason: 'the domain was blacklisted', category: 'edge' },
+    39: { reason: 'the domain points to the wrong DNS records', category: 'edge' },
+    40: { reason: 'the origin SSL certificate is for a different domain', category: 'edge' },
+    41: { reason: 'the site does not support non-SNI connections', category: 'edge' },
+    42: { reason: 'the site requires a client certificate', category: 'edge' },
+    43: { reason: 'too many simultaneous connections', category: 'edge' },
+    44: { reason: 'CDN loop detected', category: 'edge' },
+  };
+
+  // Pull the Imperva/Incapsula error code out of a URL, page HTML or visible text.
+  // Returns null when the page is not an Imperva error page, so callers can keep
+  // normal block wording unchanged when no edet= code is present.
+  function parseImpervaError(html, url, visibleText) {
+    const sources = [url, html, visibleText]
+      .filter((value) => typeof value === 'string' && value.length > 0);
+    let code = '';
+    for (const source of sources) {
+      const match = /(?:[?&]|\b)edet=(\d+)/i.exec(source);
+      if (match) { code = match[1]; break; }
+    }
+    if (!code) {
+      for (const source of sources) {
+        if (/\berror\s*15\b/i.test(source) || /blocked by our security service/i.test(source)) {
+          code = '15';
+          break;
+        }
+      }
+    }
+    if (!code) return null;
+    const known = IMPERVA_ERROR_CODES[code];
+    return {
+      code,
+      reason: known ? known.reason : 'unknown Imperva error',
+      category: known ? known.category : 'edge',
+    };
+  }
+
+  // Error 15 is sometimes Imperva's JS-check interstitial rather than a final
+  // refusal. Workers may reload once after the challenge script runs; other codes
+  // (permanent IP block, rate limit, captcha) are handled without an automatic retry.
+  function isRetryableImpervaError(info) {
+    return !!(info && info.code === '15');
+  }
+
   // hCaptcha draws its widget and its challenge inside a cross-origin
   // newassets.hcaptcha.com iframe, so none of its wording reaches visibleText or this
   // document's HTML: a page carrying one cannot be recognised by text at all. What this
@@ -163,6 +236,7 @@
 
   const api = {
     extractLoginCode, classifyPage, createStuckDetector, isLoadFailure, isHCaptchaRequest, describePage,
+    parseImpervaError, isRetryableImpervaError,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;

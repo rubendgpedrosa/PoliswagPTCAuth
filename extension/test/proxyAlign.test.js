@@ -112,3 +112,76 @@ test('proxyAlign rewrites RTCPeerConnection candidate events to the proxy exit I
   assert.ok(seen.candidate.includes(' 203.0.113.10 54321 typ srflx '), seen.candidate);
   assert.strictEqual(seen.address, '203.0.113.10');
 });
+
+test('proxyAlign rewrites local-candidate getStats reports without leaking IPs', async () => {
+  const sandbox = makeSandbox();
+  vm.runInContext(`
+    class FakePC {
+      constructor() { this.onicecandidate = null; }
+      addEventListener() {}
+      removeEventListener() {}
+      getStats() {
+        return Promise.resolve(new Map([
+          ['c1', {
+            id: 'c1',
+            type: 'local-candidate',
+            candidateType: 'srflx',
+            candidate: 'candidate:1 1 udp 1677722111 198.51.100.7 54321 typ srflx raddr 192.168.1.5 rport 54321',
+            address: '198.51.100.7',
+            relatedAddress: '192.168.1.5',
+            ip: '198.51.100.7'
+          }],
+          ['c2', {
+            id: 'c2',
+            type: 'local-candidate',
+            candidateType: 'host',
+            candidate: 'candidate:2 1 udp 2122260223 192.168.1.5 40000 typ host',
+            address: '192.168.1.5'
+          }]
+        ]));
+      }
+    }
+    globalThis.RTCPeerConnection = FakePC;
+  `, sandbox);
+  runShim(sandbox, { timezone: 'Europe/Lisbon', exitIp: '203.0.113.10' });
+  const result = await vm.runInContext(`
+    new Promise(function (resolve) {
+      var pc = new RTCPeerConnection();
+      pc.getStats().then(function (report) {
+        var srflx = report.get('c1');
+        var host = report.get('c2');
+        var forEachCount = 0;
+        var forEachAddresses = [];
+        report.forEach(function (stat) {
+          forEachCount++;
+          forEachAddresses.push(stat.address);
+        });
+        resolve({
+          srflxCandidate: srflx.candidate,
+          srflxAddress: srflx.address,
+          srflxIp: srflx.ip,
+          srflxRelated: srflx.relatedAddress,
+          hostCandidate: host.candidate,
+          hostAddress: host.address,
+          forEachCount: forEachCount,
+          forEachAddresses: forEachAddresses,
+          entryCount: Array.from(report.entries()).length,
+          size: report.size,
+          isMapLike: typeof report.get === 'function' && typeof report.forEach === 'function'
+        });
+      });
+    });
+  `, sandbox);
+  assert.ok(result.srflxCandidate.includes(' 203.0.113.10 54321 typ srflx '), result.srflxCandidate);
+  assert.strictEqual(result.srflxAddress, '203.0.113.10');
+  assert.strictEqual(result.srflxIp, '203.0.113.10');
+  assert.ok(!result.srflxRelated.includes('192.168.1.5'));
+  assert.ok(result.hostCandidate.includes('.local 40000 typ host'));
+  assert.ok(!result.hostCandidate.includes('192.168.1.5'));
+  assert.ok(result.hostAddress.endsWith('.local'));
+  assert.strictEqual(result.forEachCount, 2);
+  assert.ok(result.forEachAddresses.includes('203.0.113.10'));
+  assert.strictEqual(result.entryCount, 2);
+  assert.strictEqual(result.size, 2);
+  assert.strictEqual(result.isMapLike, true);
+});

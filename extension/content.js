@@ -65,6 +65,10 @@ function reportFallback(reason) {
 // The control page asks for this when the login site answers 403/429/503: the text of
 // the block page says whether the WAF or the app refused, and names why.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg.type === 'export-storage') {
+    sendResponse({ storage: readImpervaStorage() });
+    return false;
+  }
   if (msg.type === 'block-page-text') {
     let text = '';
     let html = '';
@@ -108,6 +112,9 @@ let evaluateRunning = false;
 let evaluatePending = false;
 let observer = null;
 let pollTimer = null;
+let lastStorageReported = '';
+let impervaReloadPending = false;
+let impervaReloadTimer = null;
 // Manual mode: the page is opened and focused, and a person types the credentials.
 // Nothing is filled or submitted by this script; the control tab still watches the
 // redirect and finishes the job with the code.
@@ -126,6 +133,10 @@ const modeKnown = new Promise((resolve) => {
 });
 
 function stopWork() {
+  if (impervaReloadTimer !== null) {
+    clearTimeout(impervaReloadTimer);
+    impervaReloadTimer = null;
+  }
   if (observer) {
     try { observer.disconnect(); } catch {}
     observer = null;
@@ -139,6 +150,25 @@ function stopWork() {
     submitRetryTimer = null;
   }
   stuck.cancel();
+}
+
+function readImpervaStorage() {
+  const storage = {};
+  try {
+    const reese = localStorage.getItem('reese84');
+    if (typeof reese === 'string' && reese.length > 0) storage.reese84 = reese;
+  } catch {}
+  return storage;
+}
+
+function reportStorageState() {
+  try {
+    const storage = readImpervaStorage();
+    const json = JSON.stringify(storage);
+    if (json === lastStorageReported) return;
+    lastStorageReported = json;
+    chrome.runtime.sendMessage({ type: 'storage-state', storage });
+  } catch {}
 }
 
 function finishWith(status, extra) {
@@ -155,6 +185,39 @@ function finishWith(status, extra) {
     } catch {}
   }
   try { chrome.runtime.sendMessage(message); } catch {}
+}
+
+function requestImpervaRetry(imperva) {
+  if (impervaReloadPending) return;
+  impervaReloadPending = true;
+  const reason = `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`;
+  const fail = () => {
+    if (done) return;
+    finishWith('ERROR', { reason, route_failed: true, imperva });
+  };
+  // If the control tab cannot schedule the reload, do not hang the job.
+  impervaReloadTimer = setTimeout(fail, 8000);
+  try {
+    chrome.runtime.sendMessage({
+      type: 'imperva-js-check',
+      code: imperva.code,
+      reason: imperva.reason,
+    }, (resp) => {
+      void chrome.runtime.lastError;
+      if (resp && resp.retry) return;
+      if (impervaReloadTimer !== null) {
+        clearTimeout(impervaReloadTimer);
+        impervaReloadTimer = null;
+      }
+      fail();
+    });
+  } catch {
+    if (impervaReloadTimer !== null) {
+      clearTimeout(impervaReloadTimer);
+      impervaReloadTimer = null;
+    }
+    fail();
+  }
 }
 
 async function collectFingerprint() {
@@ -183,7 +246,13 @@ async function collectFingerprint() {
       }
     } catch {}
     let timezone = '';
-    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    let locale = '';
+    try {
+      const intl = Intl.DateTimeFormat().resolvedOptions();
+      timezone = intl.timeZone || '';
+      locale = intl.locale || '';
+    } catch {}
+    const worker = await collectWorkerFingerprint();
     const snapshot = {
       ua: navigator.userAgent,
       brands,
@@ -202,20 +271,83 @@ async function collectFingerprint() {
       languages: Array.isArray(navigator.languages) ? [...navigator.languages] : [],
       language: navigator.language || '',
       timezone,
+      locale,
       screen: {
         w: screen.width,
         h: screen.height,
+        availW: screen.availWidth,
+        availH: screen.availHeight,
+        colorDepth: screen.colorDepth,
         dpr: window.devicePixelRatio || 1,
       },
+      inner: { w: window.innerWidth, h: window.innerHeight },
+      outer: { w: window.outerWidth, h: window.outerHeight },
       maxTouchPoints: typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0,
       hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+      deviceMemory: typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null,
       plugins: navigator.plugins ? navigator.plugins.length : 0,
       visibility: document.visibilityState || '',
       focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
       webgl,
+      worker,
     };
     chrome.runtime.sendMessage({ type: 'fingerprint', snapshot });
   } catch {}
+}
+
+// Runs the same navigator/Intl reads in a Web Worker. Some CDP overrides (notably
+// locale) and page-script spoofs do not reach workers, so a mismatch is a strong
+// automation signal. Returns null when workers are blocked or unavailable.
+function collectWorkerFingerprint() {
+  return new Promise((resolve) => {
+    if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const source = `self.onmessage = function () {
+        try {
+          var tz = '', loc = '';
+          try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
+          self.postMessage({
+            ua: navigator.userAgent || '',
+            platform: navigator.platform || '',
+            language: navigator.language || '',
+            languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
+            hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+            timezone: tz,
+            locale: loc
+          });
+        } catch (e) { self.postMessage(null); }
+      };`;
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      const cleanup = () => {
+        try { worker.terminate(); } catch {}
+        try { URL.revokeObjectURL(url); } catch {}
+      };
+      const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
+      worker.onmessage = (ev) => {
+        clearTimeout(timer);
+        cleanup();
+        finish(ev && ev.data ? ev.data : null);
+      };
+      worker.onerror = () => {
+        clearTimeout(timer);
+        cleanup();
+        finish(null);
+      };
+      worker.postMessage('probe');
+    } catch {
+      finish(null);
+    }
+  });
 }
 
 // Fails the job when the page stays unrecognized: a block page with new wording
@@ -339,6 +471,7 @@ async function evaluate() {
 
     const html = document.documentElement.outerHTML;
     const visibleText = document.body ? document.body.innerText : '';
+    reportStorageState();
     const state = classifyPage(html, visibleText);
     if (!manual) {
       if (state === 'unknown' && challengeNoted) stuck.cancel();
@@ -369,7 +502,22 @@ async function evaluate() {
       case 'blocked':
         // Imperva refused this IP before the login form. Failing fast is the point:
         // waiting would only burn the job timeout and the route.
-        finishWith('ERROR', { reason: 'blocked by bot check', route_failed: true });
+        {
+          if (impervaReloadPending) return;
+          const imperva = self.pageLogic.parseImpervaError
+            ? self.pageLogic.parseImpervaError(html, location.href, visibleText)
+            : null;
+          if (imperva && self.pageLogic.isRetryableImpervaError
+              && self.pageLogic.isRetryableImpervaError(imperva)) {
+            stuck.cancel();
+            requestImpervaRetry(imperva);
+            return;
+          }
+          const reason = imperva
+            ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`
+            : 'blocked by bot check';
+          finishWith('ERROR', { reason, route_failed: true, imperva });
+        }
         return;
       case 'banned':
         finishWith('BANNED');

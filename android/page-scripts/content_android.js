@@ -28,11 +28,83 @@
   let observer = null;
   let pollTimer = null;
   let fingerprintSent = false;
+  let lastStorageReported = '';
+  let impervaReloadAsked = false;
 
   function postToHost(payload) {
     try {
       bridge.postMessage(JSON.stringify(payload));
     } catch {}
+  }
+
+  function readImpervaStorage() {
+    try {
+      const value = localStorage.getItem('reese84');
+      if (typeof value === 'string' && value.length > 0) return { reese84: value };
+    } catch {}
+    return {};
+  }
+
+  function reportStorageState() {
+    try {
+      const storage = readImpervaStorage();
+      const json = JSON.stringify(storage);
+      if (json === lastStorageReported) return;
+      lastStorageReported = json;
+      postToHost({ type: 'storage-state', ...storage });
+    } catch {}
+  }
+
+  function collectWorkerFingerprint() {
+    return new Promise((resolve) => {
+      if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      const finish = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      try {
+        const source = `self.onmessage = function () {
+          try {
+            var tz = '', loc = '';
+            try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
+            self.postMessage({
+              ua: navigator.userAgent || '',
+              platform: navigator.platform || '',
+              language: navigator.language || '',
+              languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
+              hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+              timezone: tz,
+              locale: loc
+            });
+          } catch (e) { self.postMessage(null); }
+        };`;
+        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+        const worker = new Worker(url);
+        const cleanup = () => {
+          try { worker.terminate(); } catch {}
+          try { URL.revokeObjectURL(url); } catch {}
+        };
+        const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
+        worker.onmessage = (ev) => {
+          clearTimeout(timer);
+          cleanup();
+          finish(ev && ev.data ? ev.data : null);
+        };
+        worker.onerror = () => {
+          clearTimeout(timer);
+          cleanup();
+          finish(null);
+        };
+        worker.postMessage('probe');
+      } catch {
+        finish(null);
+      }
+    });
   }
 
   // -- Native input over WebMessage -------------------------------------------------
@@ -146,13 +218,19 @@
       }
     } catch {}
     let timezone = '';
-    try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+    let locale = '';
+    try {
+      const intl = Intl.DateTimeFormat().resolvedOptions();
+      timezone = intl.timeZone || '';
+      locale = intl.locale || '';
+    } catch {}
     const mq = (query) => {
       try { return typeof matchMedia === 'function' ? matchMedia(query).matches : null; } catch { return null; }
     };
-    const send = (high) => {
+    const send = async (high) => {
       const fullBrands = high && Array.isArray(high.fullVersionList)
         ? high.fullVersionList.map((b) => b.brand).filter(Boolean) : [];
+      const worker = await collectWorkerFingerprint();
       postToHost({
         type: 'fingerprint',
         ua: navigator.userAgent,
@@ -172,8 +250,16 @@
         chromeKeys: (window.chrome && typeof window.chrome === 'object')
           ? Object.keys(window.chrome).sort() : [],
         languages: Array.isArray(navigator.languages) ? [...navigator.languages] : [],
+        language: navigator.language || '',
         timezone,
-        screen: { w: screen.width, h: screen.height, dpr: window.devicePixelRatio || 1 },
+        locale,
+        screen: {
+          w: screen.width,
+          h: screen.height,
+          availW: screen.availWidth,
+          availH: screen.availHeight,
+          dpr: window.devicePixelRatio || 1
+        },
         maxTouchPoints: typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0,
         hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
         plugins: navigator.plugins ? navigator.plugins.length : 0,
@@ -186,8 +272,11 @@
         webgl,
         inner: { w: window.innerWidth, h: window.innerHeight },
         outer: { w: window.outerWidth, h: window.outerHeight },
+        screenX: typeof window.screenX === 'number' ? window.screenX : null,
+        screenY: typeof window.screenY === 'number' ? window.screenY : null,
         visibility: document.visibilityState || '',
         focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
+        worker,
       });
     };
     if (uaData && typeof uaData.getHighEntropyValues === 'function') {
@@ -291,6 +380,7 @@
 
       const html = document.documentElement.outerHTML;
       const visibleText = document.body ? document.body.innerText : '';
+      reportStorageState();
       const state = classifyPage(html, visibleText);
       if (!manual) {
         if (state === 'unknown' && challengeNoted) stuck.cancel();
@@ -319,9 +409,24 @@
         case 'banned':
           finishWith('BANNED');
           return;
-        case 'blocked':
-          finishWith('ERROR', { reason: 'blocked by bot check', route_failed: true });
+        case 'blocked': {
+          const imperva = typeof self.pageLogic.parseImpervaError === 'function'
+            ? self.pageLogic.parseImpervaError(html, location.href, visibleText)
+            : null;
+          if (imperva && typeof self.pageLogic.isRetryableImpervaError === 'function'
+              && self.pageLogic.isRetryableImpervaError(imperva)) {
+            if (impervaReloadAsked) return;
+            impervaReloadAsked = true;
+            stuck.cancel();
+            postToHost({ type: 'imperva-js-check', code: imperva.code, reason: imperva.reason });
+            return;
+          }
+          const reason = imperva
+            ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`
+            : 'blocked by bot check';
+          finishWith('ERROR', { reason, route_failed: true, imperva });
           return;
+        }
         case 'challenge':
           if (!challengeReported) {
             challengeReported = true;

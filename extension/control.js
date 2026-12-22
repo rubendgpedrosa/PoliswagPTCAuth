@@ -314,25 +314,29 @@ function cookieDetailsFor(cookie, storeId) {
 }
 
 async function restoreRouteCookies(tab, route) {
-  if (!settings.reuseImpervaCookies || !impervaJar || !chrome.cookies) return;
-  const kept = impervaJar.take(proxies.routeOf(route));
-  if (kept.length === 0) return;
+  if (!settings.reuseImpervaCookies || !impervaJar || !chrome.cookies) return null;
+  const state = impervaJar.take(proxies.routeOf(route));
+  const hasStorage = Object.keys(state.storage).length > 0;
+  if (state.cookies.length === 0 && !hasStorage) return null;
   const storeId = await cookieStoreForTab(tab.id, tab.incognito === true);
   if (tab.incognito === true && storeId === undefined) {
     warnCookiesOnce('could not find the private cookie store; bot-check cookies were not reused');
-    return;
+    return null;
   }
   let restored = 0;
-  for (const cookie of kept) {
+  for (const cookie of state.cookies) {
     try {
       await chrome.cookies.set(cookieDetailsFor(cookie, storeId));
       restored += 1;
     } catch {}
   }
-  if (restored > 0) log(`restored ${restored} bot-check cookies for ${proxies.label(route)}`);
+  if (restored > 0) {
+    log(`restored ${restored} bot-check cookies for ${proxies.label(route)}`);
+  }
+  return hasStorage ? state.storage : null;
 }
 
-async function saveRouteCookies(tabId, incognito, route, success) {
+async function saveRouteCookies(tabId, incognito, route, success, storage) {
   if (!settings.reuseImpervaCookies || !impervaJar) return;
   if (!chrome.cookies) {
     warnCookiesOnce('cookie reuse needs the extension "cookies" permission; reload the extension to grant it');
@@ -354,8 +358,10 @@ async function saveRouteCookies(tabId, incognito, route, success) {
     if (storeId !== undefined) options.storeId = storeId;
     const cookies = await chrome.cookies.getAll(options);
     const kept = impervaCookies.pickCookies(cookies);
-    impervaJar.record(key, true, kept);
-    if (kept.length > 0) log(`kept ${kept.length} bot-check cookies for ${proxies.label(route)}`);
+    const keptStorage = impervaCookies.pickStorage(storage);
+    impervaJar.record(key, true, kept, keptStorage);
+    const storageNote = Object.keys(keptStorage).length > 0 ? ` and ${Object.keys(keptStorage).join(',')} storage` : '';
+    if (kept.length > 0) log(`kept ${kept.length} bot-check cookies${storageNote} for ${proxies.label(route)}`);
   } catch (err) {
     warnCookiesOnce(`could not read bot-check cookies: ${err && err.message ? err.message : err}`);
     impervaJar.record(key, false, []);
@@ -378,6 +384,9 @@ async function ensureDebugger(tabId) {
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     debuggerTabs.add(tabId);
+    // Only Input/Emulation/Network and the Page init-script command are sent to the
+    // debugger. Never enable Runtime or Console: those CDP domains are the leak
+    // modern anti-bot checks probe for (Error.prepareStackTrace / stack timing).
     log('trusted input: attached the debugger to the login tab');
     return true;
   } catch (err) {
@@ -401,19 +410,38 @@ function releaseDebugger(tabId) {
 }
 
 // Apply optional per-proxy geo hints to the login tab before it navigates:
-// JS timezone/locale and the Accept-Language request header. Chrome/Edge only.
-async function applyRouteEmulation(tabId, route, jobId) {
-  if (!route || (!route.timezone && !route.locale)) return;
+// JS timezone/locale, the Accept-Language request header, and the saved Imperva
+// reese84 localStorage token. Chrome/Edge only.
+async function applyRouteEmulation(tabId, route, jobId, storage) {
+  const storageValues = impervaCookies.pickStorage(storage);
+  const hasStorage = Object.keys(storageValues).length > 0;
+  const hasGeoHints = !!(route && (route.timezone || route.locale));
+  if (!hasGeoHints && !hasStorage) return;
   if (!CAN_TRUST_INPUT || typeof chrome.debugger === 'undefined') {
-    log(`job ${shortId(jobId)} — route has timezone/locale hints; this browser cannot emulate them`);
+    if (hasGeoHints) log(`job ${shortId(jobId)} — route has timezone/locale hints; this browser cannot emulate them`);
+    if (hasStorage) log(`job ${shortId(jobId)} — saved Imperva storage cannot be restored in this browser`);
     return;
   }
   if (!(await ensureDebugger(tabId))) {
-    log(`job ${shortId(jobId)} — could not attach debugger for timezone/locale hints`);
+    log(`job ${shortId(jobId)} — could not attach debugger for timezone/locale hints or saved storage`);
     return;
   }
   const applied = [];
-  if (route.timezone) {
+  if (hasStorage) {
+    // Runs before any page script on the login origin; plain localStorage writes
+    // only, no native-function patching, so it does not leave tamper traces.
+    const writes = Object.entries(storageValues)
+      .map(([key, value]) => `localStorage.setItem(${JSON.stringify(key)}, ${JSON.stringify(value)});`)
+      .join('');
+    const source = `(function(){try{if(location.hostname==="access.pokemon.com"){${writes}}}catch(e){}})();`;
+    try {
+      await chrome.debugger.sendCommand({ tabId }, 'Page.addScriptToEvaluateOnNewDocument', { source });
+      applied.push(`storage=${Object.keys(storageValues).join(',')}`);
+    } catch (err) {
+      log(`job ${shortId(jobId)} — could not restore Imperva storage: ${err && err.message ? err.message : err}`);
+    }
+  }
+  if (route && route.timezone) {
     try {
       await chrome.debugger.sendCommand({ tabId }, 'Emulation.setTimezoneOverride', {
         timezoneId: route.timezone,
@@ -423,7 +451,7 @@ async function applyRouteEmulation(tabId, route, jobId) {
       log(`job ${shortId(jobId)} — could not set timezone ${route.timezone}: ${err && err.message ? err.message : err}`);
     }
   }
-  if (route.locale) {
+  if (route && route.locale) {
     try {
       await chrome.debugger.sendCommand({ tabId }, 'Emulation.setLocaleOverride', {
         locale: route.locale,
@@ -433,9 +461,10 @@ async function applyRouteEmulation(tabId, route, jobId) {
       log(`job ${shortId(jobId)} — could not set locale ${route.locale}: ${err && err.message ? err.message : err}`);
     }
     try {
+      const acceptLanguage = proxies.acceptLanguage(route.locale);
       await chrome.debugger.sendCommand({ tabId }, 'Network.setExtraHTTPHeaders', {
         headers: {
-          'Accept-Language': `${route.locale},${route.locale.split('-')[0]};q=0.9`,
+          'Accept-Language': acceptLanguage,
         },
       });
     } catch (err) {
@@ -443,7 +472,7 @@ async function applyRouteEmulation(tabId, route, jobId) {
     }
   }
   if (applied.length > 0) {
-    log(`job ${shortId(jobId)} — emulating ${applied.join(', ')} for ${proxies.label(route)}`);
+    log(`job ${shortId(jobId)} — emulating ${applied.join(', ')} for ${route ? proxies.label(route) : "the browser's own connection"}`);
   }
 }
 
@@ -610,6 +639,10 @@ function noteRouteOutcome(job, result) {
 // Proxy settings only cover HTTP traffic. While a proxied login runs, stop WebRTC
 // from opening non-proxied UDP sockets that reveal the real IP; restore the
 // browser's previous setting as soon as the job ends.
+// This uses Chrome's proxy-only UDP policy. Do not replace it with a page-script
+// candidate spoof: behind an HTTP proxy, native STUN would still leave from the
+// real IP to the page's STUN server. Spoofed candidates need an engine-level or
+// proxy-UDP-relay setup (Android's proxyAlign does the candidate rewrite).
 const webRtcSetting = chrome.privacy && chrome.privacy.network
   ? chrome.privacy.network.webRTCIPHandlingPolicy
   : null;
@@ -726,7 +759,10 @@ async function disableWebRtcGuard() {
 function evaluateFingerprint(job) {
   if (!job || !job._fingerprint || job._fingerprintLogged || typeof fingerprint === 'undefined') return;
   job._fingerprintLogged = true;
-  const warnings = fingerprint.compare(job._fingerprint, job._headers || {});
+  const warnings = [
+    ...fingerprint.compare(job._fingerprint, job._headers || {}),
+    ...fingerprint.compareRoute(job._fingerprint, job.route),
+  ];
   const extra = fingerprint.describe(job._fingerprint);
   log(`job ${shortId(job.id)} — browser check: ${warnings.length ? warnings.join('; ') : 'OK'}${extra ? ` (${extra})` : ''}`);
 }
@@ -837,10 +873,12 @@ function outcomeCategory(result) {
 }
 
 // Chrome: point the browser's proxy setting for access.pokemon.com at the route.
+// The geo-IP lookup hosts ride the same PAC while a proxied login runs, so the
+// control tab can learn the exit timezone/IP without a second proxy setting.
 async function applyChromeProxy(route) {
   if (route) {
     await chrome.proxy.settings.set({
-      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route) } },
+      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route, { geoLookup: true }) } },
       scope: 'regular',
     });
   } else {
@@ -853,11 +891,36 @@ async function applyChromeProxy(route) {
   chromeRoute = route;
 }
 
+const GEO_ENDPOINTS = ['https://ipwho.is/', 'https://ipinfo.io/json'];
+const GEO_CACHE_MS = 10 * 60_000;
+const geoCache = new Map(); // route key -> { profile, at }
+
+async function resolveRouteProfile(route) {
+  if (!route || route.rotating || PER_TAB_PROXY) return null;
+  const key = proxies.routeOf(route);
+  const now = Date.now();
+  const cached = geoCache.get(key);
+  if (cached && now - cached.at < GEO_CACHE_MS) return cached.profile;
+  for (const url of GEO_ENDPOINTS) {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (!res.ok) continue;
+      const profile = proxies.parseGeoProfile(await res.text());
+      if (profile) {
+        geoCache.set(key, { profile, at: now });
+        return profile;
+      }
+    } catch {}
+  }
+  return null;
+}
+
 function setProxyList(text) {
   // The helper sends the list again on each connect: keep the rotation if it is the same.
   if (text === proxyListText) return;
   proxyListText = text;
   proxyList = proxies.parseList(text);
+  geoCache.clear();
   proxyIndex = 0;
   const own = proxyList.local || !proxyList.proxies.length ? " + the browser's own connection" : '';
   log(`proxy list from the helper: ${proxyList.proxies.length} proxies${own}`);
@@ -878,7 +941,7 @@ if (PER_TAB_PROXY) {
     } else {
       callback({});
     }
-  }, { urls: ['https://access.pokemon.com/*'] }, ['asyncBlocking']);
+  }, { urls: ['https://access.pokemon.com/*', 'https://ipwho.is/*', 'https://ipinfo.io/*'] }, ['asyncBlocking']);
   // The setting stays after the tab closes; give the PTC site its own connection back.
   window.addEventListener('pagehide', () => {
     if (chromeRoute) chrome.proxy.settings.clear({ scope: 'regular' });
@@ -1184,7 +1247,7 @@ async function startJob(job) {
     render();
     return;
   }
-  const route = choice.route;
+  let route = choice.route;
 
   const active = !IS_FIREFOX_FAMILY;
   log(`job ${shortId(job.id)} for ${job.username} — opening a fresh ${active ? 'foreground' : 'background'} profile`
@@ -1238,18 +1301,41 @@ async function startJob(job) {
     }
   }
 
+  if (usingProxies() && route) {
+    if (route.rotating) {
+      log(`job ${shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only`);
+    } else {
+      try {
+        const profile = await resolveRouteProfile(route);
+        if (profile) {
+          log(`job ${shortId(job.id)} — proxy exit ${profile.ip} (${profile.timezone})`);
+          if (!route.timezone) {
+            route = { ...route, timezone: profile.timezone };
+            const activeJob = tabJobs.get(tab.id);
+            if (activeJob) activeJob.route = route;
+          }
+        } else {
+          log(`job ${shortId(job.id)} — proxy exit lookup failed${route.timezone ? `; using timezone ${route.timezone}` : ''}`);
+        }
+      } catch (err) {
+        log(`job ${shortId(job.id)} — proxy exit lookup failed: ${err && err.message ? err.message : err}`);
+      }
+    }
+  }
+
   if (usingProxies() && route) await enableWebRtcGuard();
 
+  let restoredStorage = null;
   try {
-    await restoreRouteCookies(tab, route);
+    restoredStorage = await restoreRouteCookies(tab, route);
   } catch (err) {
     log(`job ${shortId(job.id)} — could not restore bot-check cookies: ${err && err.message ? err.message : err}`);
   }
 
   try {
-    await applyRouteEmulation(tab.id, route, job.id);
+    await applyRouteEmulation(tab.id, route, job.id, restoredStorage);
   } catch (err) {
-    log(`job ${shortId(job.id)} — could not apply timezone/locale hints: ${err && err.message ? err.message : err}`);
+    log(`job ${shortId(job.id)} — could not apply timezone/locale hints or saved storage: ${err && err.message ? err.message : err}`);
   }
 
   try {
@@ -1334,6 +1420,7 @@ function clearChallengeNotificationByKey(notificationId) {
 function finishJob(tabId, result, { closeTab = true } = {}) {
   const job = tabJobs.get(tabId);
   if (!job) return;
+  clearImpervaReload(job);
   tabJobs.delete(tabId);
   tabRoutes.delete(tabId);
   challengedJobs.delete(job.id);
@@ -1372,7 +1459,7 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
   const finalize = async () => {
     try {
       if (settings.reuseImpervaCookies) {
-        await saveRouteCookies(tabId, job.incognito === true, job.route, result.status === 'SUCCESS');
+        await saveRouteCookies(tabId, job.incognito === true, job.route, result.status === 'SUCCESS', job._impervaStorage);
       }
     } catch {}
     await disableWebRtcGuard();
@@ -1400,6 +1487,7 @@ function cancelJob(id, status) {
   }
   for (const [tabId, job] of tabJobs) {
     if (job.id !== id) continue;
+    clearImpervaReload(job);
     tabJobs.delete(tabId);
     tabRoutes.delete(tabId);
     challengedJobs.delete(id);
@@ -1559,6 +1647,46 @@ function readBlockPage(tabId) {
   });
 }
 
+function clearImpervaReload(job) {
+  if (job && job._impervaReloadTimer) {
+    clearTimeout(job._impervaReloadTimer);
+    job._impervaReloadTimer = null;
+  }
+  if (job) job._impervaReloadAction = null;
+}
+
+// Error 15 can be Imperva's JS-check interstitial. Reload once after the challenge
+// script has had a chance to run; if the reloaded page is still Error 15, fail.
+function scheduleImpervaReload(tabId, job) {
+  if (!job || job._impervaStage === 1 || job._impervaStage === 2) return false;
+  job._impervaStage = 1;
+  const doReload = () => {
+    clearImpervaReload(job);
+    if (!tabJobs.has(tabId) || tabJobs.get(tabId) !== job) return;
+    job._impervaStage = 2;
+    log(`job ${shortId(job.id)} — reloading after Imperva JS check`);
+    try {
+      chrome.tabs.reload(tabId, {}, () => void chrome.runtime.lastError);
+    } catch {}
+  };
+  job._impervaReloadAction = doReload;
+  job._impervaReloadTimer = setTimeout(doReload, 3000);
+  log(`job ${shortId(job.id)} — Error 15 page; waiting for Imperva JS check before reload`);
+  return true;
+}
+
+if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
+  chrome.webRequest.onBeforeRequest.addListener((details) => {
+    if (!tabJobs.has(details.tabId)) return;
+    const job = tabJobs.get(details.tabId);
+    if (!job || job._impervaStage !== 1 || !job._impervaReloadAction) return;
+    if (/[?&]d=access\.pokemon\.com(?:&|$)/i.test(details.url) || /_incapsula_resource/i.test(details.url)) {
+      if (job._impervaReloadTimer) clearTimeout(job._impervaReloadTimer);
+      job._impervaReloadTimer = setTimeout(job._impervaReloadAction, 800);
+    }
+  }, { urls: ['https://access.pokemon.com/*'] });
+}
+
 // A main-frame HTTP 403/429/503 from the login site is the bot check's hard block
 // page: nobody can solve it, so fail the job at once instead of waiting out the
 // server timeout.
@@ -1585,13 +1713,27 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
         // Tell the two refusals apart: Imperva refusing this IP at the edge (Error 15
         // or the challenge document, no login involved) versus the origin refusing
         // the submitted login.
-        const edgeError15 = /error 15|blocked by our security service/i.test(text || '');
+        const imperva = pageLogic.parseImpervaError
+          ? pageLogic.parseImpervaError(text || '', details.url)
+          : null;
+        if (imperva) {
+          log(`job ${job ? shortId(job.id) : '?'} — Imperva error ${imperva.code} (${imperva.reason}, ${imperva.category})`);
+        }
+        if (imperva && imperva.code === '15' && job) {
+          if (job._impervaStage === 1) return;
+          if (job._impervaStage !== 2 && scheduleImpervaReload(blockedTab, job)) return;
+        }
+        const edgeError15 = imperva
+          ? imperva.code === '15'
+          : /error 15|blocked by our security service/i.test(text || '');
         const edgeChallenge = /main-iframe|_incapsula_resource|content="noindex, nofollow"/i.test(text || '');
-        const reason = edgeError15
-          ? 'blocked by Imperva (Error 15): this IP is refused before the login'
-          : edgeChallenge
-            ? 'blocked by Imperva (challenge page): this IP is refused before the login'
-            : `blocked by the bot check (HTTP ${code})`;
+        const reason = imperva
+          ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason}): this IP is refused before the login`
+          : edgeError15
+            ? 'blocked by Imperva (Error 15): this IP is refused before the login'
+            : edgeChallenge
+              ? 'blocked by Imperva (challenge page): this IP is refused before the login'
+              : `blocked by the bot check (HTTP ${code})`;
         finishJob(blockedTab, { status: 'ERROR', reason, routeFailed: true });
       });
     }
@@ -1624,6 +1766,20 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!tabId || !tabJobs.has(tabId)) return;
   const job = tabJobs.get(tabId);
 
+  if (msg.type === 'imperva-js-check') {
+    if (job._impervaStage === 2) {
+      sendResponse({ retry: false });
+      return true;
+    }
+    if (job._impervaStage === 1) {
+      sendResponse({ retry: true });
+      return true;
+    }
+    scheduleImpervaReload(tabId, job);
+    sendResponse({ retry: true });
+    return true;
+  }
+
   if (msg.type === 'form-shape') {
     formTokens.set(tabId, msg.csrf || '');
     // The hashes and lengths are evidence, not a verdict: masked CSRF schemes store a
@@ -1643,6 +1799,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       job._fingerprint = msg.snapshot;
       evaluateFingerprint(job);
     }
+    return false;
+  }
+  if (msg.type === 'storage-state') {
+    const picked = impervaCookies.pickStorage(msg.storage);
+    if (Object.keys(picked).length > 0) job._impervaStorage = picked;
     return false;
   }
   if (msg.type === 'need-credentials') {

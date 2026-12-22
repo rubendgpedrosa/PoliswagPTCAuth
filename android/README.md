@@ -71,9 +71,10 @@ go through the phone's own connection.
   app also works, but the page is fully hidden.
 - **Browser check.** When a job starts, the event log names the Android System
   WebView version and whether the page looks like Chrome (User-Agent, Client Hints,
-  `navigator.webdriver`, visible automation names, page visibility). Warnings there
-  point to the cause of bot-check trouble. If the WebView is too old, the log says
-  to update **Android System WebView** from the Play Store.
+  `navigator.webdriver`, visible automation names, page visibility, screen/window
+  geometry, page vs Web Worker navigator/locale/timezone, and the expected proxy
+  timezone). Warnings there point to the cause of bot-check trouble. If the WebView
+  is too old, the log says to update **Android System WebView** from the Play Store.
 - **Browser stealth check.** In **Settings → Device setup → Browser stealth check**
   you can run the same page script, WebView spoofing and native tap/typing path
   against a local test page. It prints the UA / Client Hints, `window.chrome`,
@@ -93,8 +94,9 @@ go through the phone's own connection.
   person. The app opens its login screen and notification; type the credentials
   yourself. It is the most natural option for a route with frequent bot checks.
 - **Reuse bot-check cookies.** **Reuse bot-check cookies** is on by default in Settings: it
-  keep only Imperva's bot-check cookies for a route after a successful login and put
-  them back (HTTP-only, secure, same-site) on the next login through that route.
+  keeps only Imperva's bot-check cookies and the `reese84` page storage token for a
+  route after a successful login and puts them back (HTTP-only, secure, same-site;
+  storage restored at document start) on the next login through that route.
 - **Update notice.** When a newer version is available, a yellow line shows below
   the app's name. Tap the line to open the download page. The app does not do this
   check itself. The helper does the check one time each day and tells the app. The
@@ -105,8 +107,10 @@ go through the phone's own connection.
 ## If logins fail
 
 - **The page shows an error in place of the login form** (often "Error 15"). PTC's
-  bot check blocks the phone's connection. Put the phone on a different connection.
-  Mobile data usually works. Or add proxies (see below).
+  bot check blocks the phone's connection. When the block page is Imperva's Error 15
+  JS-check interstitial, the app reloads once after the challenge runs; if the
+  reloaded page is still blocked, end the job and put the phone on a different
+  connection. Mobile data usually works. Or add proxies (see below).
 - **The event log shows "bot-check page with no captcha".** PTC showed its
   "Pardon Our Interruption" page, but no captcha came. Nobody can solve this page.
   Thus the app ends the login after 15 seconds and does not call you. A proxy that

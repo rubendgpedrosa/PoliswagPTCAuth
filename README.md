@@ -136,18 +136,26 @@ In **Settings → Input** the extension has three options:
 
 - **Trusted input** (Chrome, Edge, Brave; on by default): sends clicks and keystrokes through
   `chrome.debugger` so the page sees trusted, human-timed input. The browser shows a
-  debugging infobar while a login runs. Without it, page-event input is synthetic.
+  debugging infobar while a login runs. It never enables the CDP `Runtime`/`Console`
+  domains, which modern bot checks probe for. Without it, page-event input is synthetic.
 - **Manual login**: opens the login window for a person to type the credentials.
   Recommended for Firefox/Zen, which cannot send trusted input, or when comparing a
   human login with an automated one.
-- **Reuse bot-check cookies** (on by default): after a successful login, keeps only Imperva's
-  bot-check cookies for that route and restores them on the next login through the
-  same route. PTC session cookies are never kept.
+- **Reuse bot-check cookies** (on by default): after a successful login, keeps Imperva's
+  bot-check cookies (`visid_incap_*`, `incap_ses_*`, `nlbi_*`, `reese84`, `___utmvc`,
+  `x-d-token`) and the page's `localStorage["reese84"]` sensor token for that route, and
+  restores them on the next login through the same route. The storage token is written
+  before page scripts run via the debugger (Chrome/Edge/Brave). PTC session cookies and
+  account data are never kept.
 
 The extension logs a **browser check** line at start, compares the HTTP User-Agent
-and Client Hints headers against the page's JavaScript fingerprint, and logs whether
-trusted input fell back to page events. Failed jobs write a sanitized page summary
-(title, visible-text slice, field flags; never field values).
+and Client Hints headers against the page's JavaScript fingerprint, compares page
+values with a Web Worker (navigator, locale, timezone), checks `Accept-Language`
+against `navigator.language`, checks window/screen geometry and route timezone/locale
+hints, and logs whether trusted input fell back to page events. Failed jobs write a
+sanitized page summary (title, visible-text slice, field flags; never field values).
+When an Imperva block page carries an `edet=` code, the log names it (for example
+Error 15 general bot protection, 16 permanent IP block, 17 rate limited, 12 captcha).
 
 **Firefox and Zen.** The extension also works in Firefox and Zen, with two limits:
 
@@ -293,6 +301,13 @@ To correct this:
   [Proxies for the browser extension](#proxies-for-the-browser-extension)). Or use
   a browser on a connection that PTC accepts.
 
+The job log names the Imperva error code when the block page carries one (`edet=`).
+Error 16 means the IP is permanently blocked and Error 17 means rate-limited; rest
+that route. Shared, VPN and datacenter IPs are blocked more often than residential
+or mobile connections. Error 15 is sometimes Imperva's JS-check interstitial rather
+than a final refusal: the extension reloads the tab once after the challenge script
+runs, and only fails the route if the reloaded page is still blocked.
+
 ## Proxies for the browser extension
 
 The extension gets its proxies only from the helper. Without a list from the
@@ -319,10 +334,25 @@ when every route is resting, a login fails at once with a clear error instead of
 waiting for the helper's timeout. A job also has a local watchdog, so a lost helper
 connection cannot leave a login tab open or block the next login.
 
+In Chrome/Edge/Brave, while a proxied login uses a non-rotating proxy, the extension
+also asks `ipwho.is` (falling back to `ipinfo.io`) through that proxy for its exit IP
+and timezone, and applies the timezone to the login tab. The lookup hosts are routed
+by the same PAC rule only while a proxied login runs; grant the extension's new host
+permissions if the browser asks. Firefox/Zen use the proxy line's `TZ=`/`LANG=`
+hints instead. A rotating proxy skips the exit lookup because its IP changes per
+request.
+
 While a proxied login runs, the extension temporarily sets the browser's WebRTC IP
 handling policy to `disable_non_proxied_udp` and restores the previous value when
 the job ends, so WebRTC cannot reveal the real IP. Two challenges on the same route
 within 10 minutes rest that route for 2 minutes.
+
+Timezone and locale hints from the proxy line are applied through CDP. Some values
+(especially locale) do not reach Web Workers, so a hint that does not match the page
+is reported by the browser check; prefer proxy lines whose `TZ=`/`LANG=` match the
+exit IP. The WebRTC guard prevents real-IP leaks but changes the browser setting for
+the duration of a proxied login; if a route is challenged, compare a manual login on
+the same route.
 
 - A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
   or a SOCKS5 proxy that accepts your IP address.

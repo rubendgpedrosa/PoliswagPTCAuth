@@ -39,7 +39,13 @@ async function collectEnvironment() {
     }
   } catch {}
   let timezone = '';
-  try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch {}
+  let locale = '';
+  try {
+    const intl = Intl.DateTimeFormat().resolvedOptions();
+    timezone = intl.timeZone || '';
+    locale = intl.locale || '';
+  } catch {}
+  const worker = await collectWorkerEnvironment();
   return {
     ua: navigator.userAgent,
     brands: uaData && Array.isArray(uaData.brands) ? uaData.brands.map((b) => b.brand) : [],
@@ -59,7 +65,15 @@ async function collectEnvironment() {
     languages: Array.isArray(navigator.languages) ? [...navigator.languages] : [],
     language: navigator.language || '',
     timezone,
-    screen: { width: screen.width, height: screen.height, dpr: window.devicePixelRatio || 1 },
+    locale,
+    screen: {
+      width: screen.width,
+      height: screen.height,
+      availWidth: screen.availWidth,
+      availHeight: screen.availHeight,
+      colorDepth: screen.colorDepth,
+      dpr: window.devicePixelRatio || 1,
+    },
     inner: { width: window.innerWidth, height: window.innerHeight },
     outer: { width: window.outerWidth, height: window.outerHeight },
     maxTouchPoints: typeof navigator.maxTouchPoints === 'number' ? navigator.maxTouchPoints : 0,
@@ -69,7 +83,62 @@ async function collectEnvironment() {
     webgl,
     visibility: document.visibilityState || '',
     focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
+    worker,
   };
+}
+
+// Reads navigator/Intl inside a Blob worker to catch values that were spoofed per
+// page or injected through CDP overrides that do not reach workers.
+function collectWorkerEnvironment() {
+  return new Promise((resolve) => {
+    if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    try {
+      const source = `self.onmessage = function () {
+        try {
+          var tz = '', loc = '';
+          try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
+          self.postMessage({
+            ua: navigator.userAgent || '',
+            platform: navigator.platform || '',
+            language: navigator.language || '',
+            languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
+            hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
+            timezone: tz,
+            locale: loc
+          });
+        } catch (e) { self.postMessage(null); }
+      };`;
+      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const worker = new Worker(url);
+      const cleanup = () => {
+        try { worker.terminate(); } catch {}
+        try { URL.revokeObjectURL(url); } catch {}
+      };
+      const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
+      worker.onmessage = (ev) => {
+        clearTimeout(timer);
+        cleanup();
+        finish(ev && ev.data ? ev.data : null);
+      };
+      worker.onerror = () => {
+        clearTimeout(timer);
+        cleanup();
+        finish(null);
+      };
+      worker.postMessage('probe');
+    } catch {
+      finish(null);
+    }
+  });
 }
 
 function candidateAddress(candidate) {
@@ -164,10 +233,54 @@ function compareHeaders(snapshot, echo) {
     }
   }
   if (h['accept-language']) {
-    const headerPrimary = String(h['accept-language']).split(',')[0].trim().split('-')[0].toLowerCase();
-    const jsPrimary = String(snapshot.language || '').split('-')[0].toLowerCase();
-    if (headerPrimary && jsPrimary && headerPrimary !== jsPrimary) {
-      warnings.push('Accept-Language primary language differs from navigator.language');
+    const headerFirst = String(h['accept-language']).split(',')[0].trim().split(';')[0].trim().toLowerCase();
+    const jsLanguage = String(snapshot.language || '').trim().toLowerCase();
+    if (headerFirst && jsLanguage && headerFirst !== jsLanguage) {
+      warnings.push('Accept-Language header differs from navigator.language');
+    }
+  }
+  return warnings;
+}
+
+function compareEnvironment(snapshot) {
+  const warnings = [];
+  const w = snapshot.worker;
+  if (w) {
+    if (w.ua && w.ua !== snapshot.ua) warnings.push('Web Worker userAgent differs from the page');
+    if (w.platform && w.platform !== snapshot.platform) warnings.push('Web Worker platform differs from the page');
+    if (typeof w.hardwareConcurrency === 'number' && w.hardwareConcurrency !== snapshot.hardwareConcurrency) {
+      warnings.push('Web Worker hardwareConcurrency differs from the page');
+    }
+    if (w.language && w.language.toLowerCase() !== String(snapshot.language || '').toLowerCase()) {
+      warnings.push('Web Worker language differs from the page');
+    }
+    if (Array.isArray(w.languages) && Array.isArray(snapshot.languages)
+        && w.languages.join(',') !== snapshot.languages.join(',')) {
+      warnings.push('Web Worker languages differ from the page');
+    }
+    if (w.timezone && w.timezone !== snapshot.timezone) warnings.push('Web Worker timezone differs from the page');
+    if (w.locale && w.locale !== snapshot.locale) warnings.push('Web Worker Intl locale differs from the page');
+  }
+  if (snapshot.outer && (snapshot.outer.width === 0 || snapshot.outer.height === 0)) {
+    warnings.push('window.outerWidth or outerHeight is 0');
+  }
+  if (snapshot.inner && snapshot.outer) {
+    if (snapshot.outer.width && snapshot.inner.width > snapshot.outer.width) {
+      warnings.push('window.innerWidth is larger than outerWidth');
+    }
+    if (snapshot.outer.height && snapshot.inner.height > snapshot.outer.height) {
+      warnings.push('window.innerHeight is larger than outerHeight');
+    }
+  }
+  if (snapshot.inner && snapshot.screen) {
+    if (snapshot.screen.width && snapshot.inner.width > snapshot.screen.width + 1) {
+      warnings.push('window.innerWidth is larger than the screen width');
+    }
+    if (snapshot.screen.height && snapshot.inner.height > snapshot.screen.height + 1) {
+      warnings.push('window.innerHeight is larger than the screen height');
+    }
+    if (typeof snapshot.screen.dpr === 'number' && snapshot.screen.dpr <= 0) {
+      warnings.push('devicePixelRatio is not positive');
     }
   }
   return warnings;
@@ -239,6 +352,7 @@ async function runCheck() {
     if (snapshot.focused === false) warnings.push('document.hasFocus() is false');
     if (echoError) warnings.push(`Echo endpoint failed: ${echoError}`);
     warnings.push(...compareHeaders(snapshot, echo));
+    warnings.push(...compareEnvironment(snapshot));
     const rtcResult = analyzeRtc(snapshot, echo, rtc);
     warnings.push(...rtcResult.warnings);
 

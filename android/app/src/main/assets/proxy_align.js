@@ -274,6 +274,69 @@
       }
     }
 
+    function wrapStat(stat) {
+      if (!stat || typeof stat !== 'object' || stat.type !== 'local-candidate') return stat;
+      var out = {};
+      for (var k in stat) {
+        if (Object.prototype.hasOwnProperty.call(stat, k)) out[k] = stat[k];
+      }
+      var candidateType = out.candidateType || '';
+      if (typeof out.candidate === 'string') {
+        out.candidate = rewriteCandidateString(out.candidate, exitIp, mdns);
+      }
+      if (typeof out.address === 'string' && isIpLiteral(out.address)) {
+        out.address = candidateType === 'host' ? mdns : exitIp;
+      }
+      if (typeof out.ip === 'string' && isIpLiteral(out.ip)) {
+        out.ip = candidateType === 'host' ? mdns : exitIp;
+      }
+      if (typeof out.relatedAddress === 'string' && isIpLiteral(out.relatedAddress)) {
+        out.relatedAddress = mdns;
+      }
+      if (typeof out.relatedIp === 'string' && isIpLiteral(out.relatedIp)) {
+        out.relatedIp = mdns;
+      }
+      return out;
+    }
+
+    function wrapStatsReport(report) {
+      if (!report || typeof report !== 'object') return report;
+      var cache = new Map();
+      function wrappedValue(id) {
+        if (!cache.has(id)) cache.set(id, wrapStat(report.get(id)));
+        return cache.get(id);
+      }
+      var proxy;
+      var wrappers = {
+        get: nativeLike(function (id) { return wrappedValue(id); }, 'get'),
+        has: nativeLike(function (id) { return report.has(id); }, 'has'),
+        forEach: nativeLike(function (cb, thisArg) {
+          report.forEach(function (stat, id) { cb.call(thisArg, wrappedValue(id), id, proxy); });
+        }, 'forEach'),
+        values: nativeLike(function () {
+          var out = [];
+          report.forEach(function (stat, id) { out.push(wrappedValue(id)); });
+          return out[Symbol.iterator]();
+        }, 'values'),
+        entries: nativeLike(function () {
+          var out = [];
+          report.forEach(function (stat, id) { out.push([id, wrappedValue(id)]); });
+          return out[Symbol.iterator]();
+        }, 'entries'),
+        keys: nativeLike(function () { return report.keys(); }, 'keys'),
+      };
+      try { wrappers[Symbol.iterator] = wrappers.entries; } catch (_) {}
+      proxy = new Proxy(report, {
+        get: function (target, prop) {
+          if (Object.prototype.hasOwnProperty.call(wrappers, prop)) return wrappers[prop];
+          if (prop === 'size') return target.size;
+          var value = Reflect.get(target, prop, target);
+          return typeof value === 'function' ? value.bind(target) : value;
+        }
+      });
+      return proxy;
+    }
+
     function wrapPc(pc) {
       var bound = new Map();
       var listeners = new Map();
@@ -294,11 +357,23 @@
         }
         return pc.removeEventListener(type, listener, options);
       }, 'removeEventListener');
+      var getStatsFn = nativeLike(function () {
+        var args = Array.prototype.slice.call(arguments);
+        var last = args.length ? args[args.length - 1] : null;
+        if (typeof last === 'function') {
+          args[args.length - 1] = function (report) { return last(wrapStatsReport(report)); };
+          return pc.getStats.apply(pc, args);
+        }
+        var result = pc.getStats.apply(pc, args);
+        if (result && typeof result.then === 'function') return result.then(wrapStatsReport);
+        return wrapStatsReport(result);
+      }, 'getStats');
       return new Proxy(pc, {
         get: function (target, prop) {
           if (prop === 'onicecandidate') return onIce;
           if (prop === 'addEventListener') return addEventListenerFn;
           if (prop === 'removeEventListener') return removeEventListenerFn;
+          if (prop === 'getStats') return getStatsFn;
           if (prop === 'localDescription' || prop === 'currentLocalDescription' ||
               prop === 'pendingLocalDescription' || prop === 'remoteDescription') {
             return wrapDescription(Reflect.get(target, prop, target));

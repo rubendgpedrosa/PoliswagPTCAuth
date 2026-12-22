@@ -95,6 +95,11 @@ class WebViewJobRunner(
     private var requestHeadersLogged = false
     private var mainFrameHeaders: Map<String, String> = emptyMap()
     private var engineLabel = "android-webview"
+    private var impervaStorageToken: String? = null
+    private var restoredImpervaState: ImpervaCookies.State? = null
+    private var impervaReloadScheduled = false
+    private var impervaReloaded = false
+    private var expectedTimezone = ""
     var lastState: String? = null
         private set
 
@@ -180,8 +185,25 @@ class WebViewJobRunner(
                 }
             }
         }
+        expectedTimezone = proxy?.timezone.orEmpty().ifEmpty { profile?.timezone.orEmpty() }
+        val impervaState = if (reuseImpervaCookies) {
+            ImpervaCookies.takeState(Proxies.routeOf(proxy))
+        } else {
+            ImpervaCookies.State(emptyList(), null)
+        }
+        restoredImpervaState = impervaState
+        if (impervaState.cookies.isNotEmpty() || !impervaState.storageToken.isNullOrEmpty()) {
+            val storageNote = if (!impervaState.storageToken.isNullOrEmpty()) " and reese84 storage" else ""
+            onLog("job ${Protocol.shortId(job.id)} — reusing ${impervaState.cookies.size} Imperva cookies$storageNote for this route")
+        }
         val combinedScript = try {
-            PageScriptBuilder.loadCombinedScript(appContext, bridgeName, manualLogin, proxyConfigJson)
+            PageScriptBuilder.loadCombinedScript(
+                appContext,
+                bridgeName,
+                manualLogin,
+                proxyConfigJson,
+                impervaState.storageToken
+            )
         } catch (e: Exception) {
             finishWithResult(Protocol.STATUS_ERROR, null, "failed to load page script: ${e.message}")
             return
@@ -268,6 +290,33 @@ class WebViewJobRunner(
                 }
                 "native" -> handleNativeRequest(view, msg, replyProxy)
                 "fingerprint" -> handleFingerprint(msg)
+                "storage-state" -> {
+                    val token = msg.optString("reese84", "")
+                    if (token.isNotEmpty()) impervaStorageToken = token
+                }
+                "imperva-js-check" -> {
+                    val code = msg.optString("code", "15")
+                    val reason = msg.optString("reason", "general bot protection")
+                    when {
+                        impervaReloaded -> finishWithResult(
+                            Protocol.STATUS_ERROR,
+                            null,
+                            "blocked by Imperva (Error $code: $reason)",
+                            routeFailed = true
+                        )
+                        impervaReloadScheduled -> {}
+                        else -> {
+                            impervaReloadScheduled = true
+                            onLog("job ${Protocol.shortId(job.id)} — Error 15 page; waiting for Imperva JS check before reload")
+                            mainHandler.postDelayed({
+                                if (finished || webView !== view) return@postDelayed
+                                impervaReloaded = true
+                                onLog("job ${Protocol.shortId(job.id)} — reloading after Imperva JS check")
+                                view.reload()
+                            }, 2500L)
+                        }
+                    }
+                }
                 "state" -> {
                     val state = msg.optString("state", "")
                     if (state.isNotEmpty()) {
@@ -522,9 +571,10 @@ class WebViewJobRunner(
         wv.clearCache(true)
         cookieManager.removeAllCookies {
             if (reuseImpervaCookies) {
-                val kept = ImpervaCookies.take(Proxies.routeOf(proxy))
+                val state = restoredImpervaState
+                restoredImpervaState = null
+                val kept = state?.cookies.orEmpty()
                 for (pair in kept) cookieManager.setCookie(ImpervaCookies.URL, ImpervaCookies.setCookieHeader(pair))
-                if (kept.isNotEmpty()) onLog("job ${Protocol.shortId(job.id)} — reusing ${kept.size} Imperva cookies for this route")
             }
             cookieManager.flush()
             applyProxyThen {
@@ -698,11 +748,73 @@ class WebViewJobRunner(
         }
         val inner = msg.optJSONObject("inner")
         val outer = msg.optJSONObject("outer")
+        val screen = msg.optJSONObject("screen")
         if (inner != null && outer != null) {
             if (outer.optInt("w") <= 0 || outer.optInt("h") <= 0 ||
                 outer.optInt("w") < inner.optInt("w") || outer.optInt("h") < inner.optInt("h")) {
                 warnings.add("window outer size is smaller than the viewport")
             }
+        }
+        if (screen != null) {
+            val sw = screen.optDouble("w", 0.0)
+            val sh = screen.optDouble("h", 0.0)
+            if (sw <= 0 || sh <= 0) {
+                warnings.add("screen size is missing")
+            } else if (inner != null) {
+                if (inner.optInt("w") > sw + 1) warnings.add("viewport width is larger than the screen")
+                if (inner.optInt("h") > sh + 1) warnings.add("viewport height is larger than the screen")
+            }
+            val dpr = screen.optDouble("dpr", 0.0)
+            val density = appContext.resources.displayMetrics.density.toDouble()
+            if (dpr > 0 && density > 0 && kotlin.math.abs(dpr - density) > 0.05) {
+                warnings.add("devicePixelRatio ${dpr} differs from display density $density")
+            }
+        }
+        if (msg.has("screenX") && !msg.isNull("screenX") &&
+            kotlin.math.abs(msg.optDouble("screenX", 0.0)) > 0.5) {
+            warnings.add("window.screenX is not 0")
+        }
+        if (msg.has("screenY") && !msg.isNull("screenY") &&
+            kotlin.math.abs(msg.optDouble("screenY", 0.0)) > 0.5) {
+            warnings.add("window.screenY is not 0")
+        }
+        val pageTimezone = msg.optString("timezone", "")
+        val pageLanguage = msg.optString("language", "")
+        val pageLocale = msg.optString("locale", "")
+        val worker = msg.optJSONObject("worker")
+        if (worker != null) {
+            val pagePlatform = msg.optString("platform", "")
+            val workerUa = worker.optString("ua", "")
+            if (workerUa.isNotEmpty() && workerUa != ua) warnings.add("Web Worker userAgent differs from the page")
+            val workerPlatform = worker.optString("platform", "")
+            if (workerPlatform.isNotEmpty() && pagePlatform.isNotEmpty() && workerPlatform != pagePlatform) {
+                warnings.add("Web Worker platform differs from the page")
+            }
+            if (worker.has("hardwareConcurrency") &&
+                worker.optInt("hardwareConcurrency", 0) != msg.optInt("hardwareConcurrency", 0)) {
+                warnings.add("Web Worker hardwareConcurrency differs from the page")
+            }
+            val workerLanguage = worker.optString("language", "")
+            if (workerLanguage.isNotEmpty() && pageLanguage.isNotEmpty() &&
+                !workerLanguage.equals(pageLanguage, ignoreCase = true)) {
+                warnings.add("Web Worker language differs from the page")
+            }
+            val workerLanguages = worker.optJSONArray("languages")
+                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList()
+            if (workerLanguages.isNotEmpty() && workerLanguages != languages) {
+                warnings.add("Web Worker languages differ from the page")
+            }
+            val workerTimezone = worker.optString("timezone", "")
+            if (workerTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && workerTimezone != pageTimezone) {
+                warnings.add("Web Worker timezone differs from the page")
+            }
+            val workerLocale = worker.optString("locale", "")
+            if (workerLocale.isNotEmpty() && pageLocale.isNotEmpty() && workerLocale != pageLocale) {
+                warnings.add("Web Worker Intl locale differs from the page")
+            }
+        }
+        if (expectedTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && pageTimezone != expectedTimezone) {
+            warnings.add("timezone $pageTimezone differs from the expected route timezone $expectedTimezone")
         }
         val chromeKeys = mutableListOf<String>()
         msg.optJSONArray("chromeKeys")?.let { arr ->
@@ -721,10 +833,8 @@ class WebViewJobRunner(
             "job ${Protocol.shortId(job.id)} — browser check: "
                 + if (warnings.isEmpty()) "OK" else warnings.joinToString("; ")
         )
-        val timezone = msg.optString("timezone", "")
-        val screen = msg.optJSONObject("screen")
         val signals = buildString {
-            if (timezone.isNotEmpty()) append("timezone=$timezone, ")
+            if (pageTimezone.isNotEmpty()) append("timezone=$pageTimezone, ")
             if (languages.isNotEmpty()) append("langs=${languages.joinToString(",")}, ")
             if (screen != null) {
                 append("screen=${screen.optInt("w")}x${screen.optInt("h")}@${screen.optDouble("dpr", 1.0)}, ")
@@ -1038,7 +1148,8 @@ class WebViewJobRunner(
                 ImpervaCookies.record(
                     Proxies.routeOf(proxy),
                     status == Protocol.STATUS_SUCCESS,
-                    CookieManager.getInstance().getCookie(ImpervaCookies.URL)
+                    CookieManager.getInstance().getCookie(ImpervaCookies.URL),
+                    impervaStorageToken
                 )
             }
             cleanupWebView()

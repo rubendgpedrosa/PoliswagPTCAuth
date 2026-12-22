@@ -284,10 +284,70 @@ class DiagnosticsActivity : AppCompatActivity() {
         }
         val inner = fp.optJSONObject("inner")
         val outer = fp.optJSONObject("outer")
+        val screen = fp.optJSONObject("screen")
         if (inner != null && outer != null) {
             if (outer.optInt("w") <= 0 || outer.optInt("h") <= 0 ||
                 outer.optInt("w") < inner.optInt("w") || outer.optInt("h") < inner.optInt("h")) {
                 warnings.add("window outer size is smaller than the viewport")
+            }
+        }
+        if (screen != null) {
+            val sw = screen.optDouble("w", 0.0)
+            val sh = screen.optDouble("h", 0.0)
+            if (sw <= 0 || sh <= 0) {
+                warnings.add("screen size is missing")
+            } else if (inner != null) {
+                if (inner.optInt("w") > sw + 1) warnings.add("viewport width is larger than the screen")
+                if (inner.optInt("h") > sh + 1) warnings.add("viewport height is larger than the screen")
+            }
+            val dpr = screen.optDouble("dpr", 0.0)
+            val density = resources.displayMetrics.density.toDouble()
+            if (dpr > 0 && density > 0 && kotlin.math.abs(dpr - density) > 0.05) {
+                warnings.add("devicePixelRatio ${dpr} differs from display density $density")
+            }
+        }
+        if (fp.has("screenX") && !fp.isNull("screenX") &&
+            kotlin.math.abs(fp.optDouble("screenX", 0.0)) > 0.5) {
+            warnings.add("window.screenX is not 0")
+        }
+        if (fp.has("screenY") && !fp.isNull("screenY") &&
+            kotlin.math.abs(fp.optDouble("screenY", 0.0)) > 0.5) {
+            warnings.add("window.screenY is not 0")
+        }
+        val worker = fp.optJSONObject("worker")
+        if (worker != null) {
+            val pageUa = fp.optString("ua", "")
+            val pagePlatform = fp.optString("platform", "")
+            val pageTimezone = fp.optString("timezone", "")
+            val pageLocale = fp.optString("locale", "")
+            val workerUa = worker.optString("ua", "")
+            if (workerUa.isNotEmpty() && workerUa != pageUa) warnings.add("Web Worker userAgent differs from the page")
+            val workerPlatform = worker.optString("platform", "")
+            if (workerPlatform.isNotEmpty() && pagePlatform.isNotEmpty() && workerPlatform != pagePlatform) {
+                warnings.add("Web Worker platform differs from the page")
+            }
+            if (worker.has("hardwareConcurrency") &&
+                worker.optInt("hardwareConcurrency", 0) != fp.optInt("hardwareConcurrency", 0)) {
+                warnings.add("Web Worker hardwareConcurrency differs from the page")
+            }
+            val workerLanguage = worker.optString("language", "")
+            val pageLanguage = fp.optString("language", "")
+            if (workerLanguage.isNotEmpty() && pageLanguage.isNotEmpty() &&
+                !workerLanguage.equals(pageLanguage, ignoreCase = true)) {
+                warnings.add("Web Worker language differs from the page")
+            }
+            val workerLanguages = worker.optJSONArray("languages")
+                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList()
+            if (workerLanguages.isNotEmpty() && workerLanguages != languages) {
+                warnings.add("Web Worker languages differ from the page")
+            }
+            val workerTimezone = worker.optString("timezone", "")
+            if (workerTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && workerTimezone != pageTimezone) {
+                warnings.add("Web Worker timezone differs from the page")
+            }
+            val workerLocale = worker.optString("locale", "")
+            if (workerLocale.isNotEmpty() && pageLocale.isNotEmpty() && workerLocale != pageLocale) {
+                warnings.add("Web Worker Intl locale differs from the page")
             }
         }
         val visibility = fp.optString("visibility", "")
