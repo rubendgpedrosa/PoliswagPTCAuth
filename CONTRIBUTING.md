@@ -58,6 +58,11 @@ Git ignores the generated files: the binary, `dist/`, local cert and key files, 
    make release builds refuse to run if the APK was re-signed with another key.
 2. In `android/`, run `./gradlew assembleRelease`.
 
+The release workflow gets the key from these GitHub secrets: `POLISWAG_KEYSTORE_B64` (the
+key file in base64), `POLISWAG_KEYSTORE_PASSWORD`, `POLISWAG_KEY_ALIAS` and
+`POLISWAG_KEY_PASSWORD`. If one is missing, the workflow makes a debug APK with a
+temporary key. Android then refuses that APK as an update.
+
 ## Change the maximum number of logins at the same time
 
 Android must know each login process before the app starts. Thus the app contains a

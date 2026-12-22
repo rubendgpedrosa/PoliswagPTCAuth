@@ -84,9 +84,9 @@ android {
         applicationId = "com.poliswag.passport"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
+        versionCode = 23
         // Release CI passes the git tag (without the leading "v").
-        versionName = System.getenv("POLISWAG_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.10.0"
+        versionName = System.getenv("POLISWAG_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.10.1"
         buildConfigField("String", "EXPECTED_SIGNER_SHA256", "\"$expectedSignerSha256\"")
     }
 
