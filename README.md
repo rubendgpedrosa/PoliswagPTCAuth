@@ -169,14 +169,28 @@ divides the logins between them.
 ## Several logins at the same time
 
 Dragonite controls how many logins it sends and how fast. The worker does the
-logins that it gets, up to its own limit. You do not need proxies in Dragonite. The
-proxies are in the worker.
+logins that it gets, up to its own limit.
+
+Dragonite starts one login on each proxy in its own proxy list. It then waits
+`login_delay` seconds before the next login on that proxy. Without proxies, Dragonite
+starts only one login for each `login_delay`.
+
+To get several logins at the same time:
+
+1. Add proxies to Dragonite's proxy list. Use one proxy for each connection that your
+   workers use.
+2. Set these values in Dragonite's configuration:
 
 ```toml
 [auth.ptc]
+login_delay = 120                 # seconds between two logins on the same proxy
 token_init_concurrency = 5        # logins Dragonite sends at the same time
 token_init_interval_seconds = 30  # time between logins, for each Dragonite thread
 ```
+
+The worker opens the login page through its own proxies, not through Dragonite's. If
+Dragonite has more proxies than the workers have connections, each connection gets
+logins more often than `login_delay`.
 
 - **Browser extension:** it does one login at a time. Set `token_init_concurrency` to
   the number of control tabs that you use, for example `1`.
@@ -190,7 +204,8 @@ docker logs poliswag-passport
 ```
 
 Each new login shows as a `login-code request` line. If these lines come some
-seconds apart, Dragonite sends the logins one at a time.
+seconds apart, Dragonite sends the logins one at a time. Make sure that Dragonite's
+proxy list has more than one proxy.
 
 ## Keep these running
 
