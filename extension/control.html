@@ -724,9 +724,11 @@
               <span class="row-text">
                 <strong>Warm bot-check cookies in the background</strong> — while no login is
                 running, open a private background window through the next non-rotating route
-                and load the login site to pre-fill Imperva's cookies and <code>reese84</code>
-                storage for that route. Off by default; it uses proxy traffic while idle and
-                needs the extension allowed in incognito.
+                (or the browser's own connection) and load the login site to pre-fill Imperva's
+                cookies and <code>reese84</code> storage for that route. If <strong>Reuse
+                bot-check cookies</strong> is off, each set is for one login only. Off by
+                default; it uses proxy traffic while idle and needs the extension allowed in
+                incognito.
               </span>
               <input id="warmImpervaCookies" type="checkbox" />
             </label>

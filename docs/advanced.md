@@ -51,6 +51,9 @@ session cookies or account data.
 ### Warm bot-check cookies in the background
 
 - It uses proxy traffic while Dragonite sends no logins.
+- Without a proxy list from the helper, it uses the browser's own connection.
+- If **Reuse bot-check cookies** is off, each set of cookies is for one login only. The
+  extension then opens the login site again before the next login.
 - The extension must have **Allow in Incognito**.
 - It stops immediately when a login comes.
 - After a failure, that route rests for 5 minutes.

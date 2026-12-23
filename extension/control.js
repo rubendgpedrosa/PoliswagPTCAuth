@@ -370,8 +370,11 @@ function cookieDetailsFor(cookie, storeId) {
 }
 
 async function restoreRouteCookies(tab, route) {
-  if (!settings.reuseImpervaCookies || !impervaJar || !chrome.cookies) return null;
-  const state = impervaJar.take(proxies.routeOf(route));
+  if (!(settings.reuseImpervaCookies || settings.warmImpervaCookies) || !impervaJar || !chrome.cookies) return null;
+  const key = proxies.routeOf(route);
+  const state = impervaJar.take(key);
+  // With reuse off, a warmed set is for one login only.
+  if (!settings.reuseImpervaCookies) impervaJar.record(key, false, []);
   const hasStorage = Object.keys(state.storage).length > 0;
   if (state.cookies.length === 0 && !hasStorage) return null;
   const storeId = await cookieStoreForTab(tab.id, tab.incognito === true);
@@ -1293,10 +1296,9 @@ function scheduleWarmTick(delay = 1500) {
 
 async function maybeWarmNextRoute() {
   if (!settings.warmImpervaCookies || !warmPlanner || !impervaJar || warming) return;
-  if (!usingProxies()) {
-    warmNoticeOnce('bot-check warming skipped: no proxy list from the helper');
-    return;
-  }
+  // The helper sends its proxy list on connect: before that, the browser's own
+  // connection could be the wrong route. onopen schedules the next try.
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
   if (!incognitoMode) {
     warmNoticeOnce('bot-check warming skipped: allow the extension in incognito');
     return;
@@ -1304,7 +1306,7 @@ async function maybeWarmNextRoute() {
   if (waitingJobs.length > 0 || tabJobs.size + startingJobs.size + closingWindows + finishingJobs > 0) {
     return;
   }
-  const routes = proxyList.routes.filter((route) => !(route && route.rotating));
+  const routes = (usingProxies() ? proxyList.routes : [null]).filter((route) => !(route && route.rotating));
   if (routes.length === 0) {
     warmNoticeOnce('bot-check warming skipped: no non-rotating routes');
     return;
@@ -1653,6 +1655,7 @@ function connect() {
     log(`connected to PoliswagPTCAuth (${url})`);
     sendCapabilities();
     flushPendingResults();
+    scheduleWarmTick(3000);
   };
   sock.onclose = (ev) => {
     if (gen !== connectGen) return; // superseded by a settings change
@@ -2590,6 +2593,7 @@ if (reuseImpervaCookiesEl) {
     try {
       await chrome.storage.local.set({ reuseImpervaCookies: settings.reuseImpervaCookies });
     } catch {}
+    if (!settings.reuseImpervaCookies && impervaJar) impervaJar.clear();
     log(`reuse bot-check cookies ${settings.reuseImpervaCookies ? 'on: Imperva cookies of good logins are kept per route' : 'off'}`);
   });
 }
