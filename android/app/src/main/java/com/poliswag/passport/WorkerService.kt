@@ -77,7 +77,7 @@ class WorkerService : Service(), SlotListener {
         createNotificationChannels()
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PoliswagPassport:JobWakeLock").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PoliswagPTCAuth:JobWakeLock").apply {
             setReferenceCounted(false)
         }
     }
@@ -445,7 +445,8 @@ class WorkerService : Service(), SlotListener {
             reason = result.reason,
             category = Protocol.outcomeCategory(result.status, result.reason, result.routeFailed),
             routeFailed = result.routeFailed,
-            engine = result.engine
+            engine = result.engine,
+            route = finished.route
         )
         sendResultPayload(payload)
 

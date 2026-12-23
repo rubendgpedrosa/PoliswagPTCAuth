@@ -241,6 +241,7 @@ function sendResult(job, result, engine) {
   if (result.reason) payload.reason = result.reason;
   if (result.category) payload.category = result.category;
   if (result.route_failed) payload.route_failed = true;
+  if (job.route !== undefined) payload.route = routeKey(job.route);
   noteRouteOutcome(job.route, result);
   log(`job ${shortId(job.id)} ${job.username} -> ${result.status}`
     + (result.reason ? ` (${result.reason})` : ''));
@@ -867,7 +868,7 @@ async function handleJob(job) {
   const jobCtx = {
     id: job.id,
     username: job.username,
-    route: null,
+    route: undefined, // null is the browser's own connection
     cancelled: false,
     abort: null,
   };
@@ -1038,7 +1039,7 @@ async function handleJob(job) {
         const imperva = pageLogic.parseImpervaError(snapshot.html, snapshot.url, snapshot.text);
         const accountRefused = !imperva && pageLogic.isPtcRefusal(lastBlocked.status, lastBlocked.headers);
         const reason = accountRefused
-          ? 'refused by the PTC login (HTTP 403): check the account'
+          ? 'refused by PTC after the login was sent (HTTP 403): account, connection or cookies'
           : imperva
           ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason})`
           : `blocked by the bot check (HTTP ${lastBlocked.status})`;

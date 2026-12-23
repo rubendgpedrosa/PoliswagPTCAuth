@@ -207,7 +207,7 @@
     const uaData = navigator.userAgentData;
     const brands = uaData && Array.isArray(uaData.brands) ? uaData.brands.map((b) => b.brand) : [];
     const leaked = [
-      'poliswagNativeInput', 'poliswagBridge', '__poliswagPassportInjected',
+      'poliswagNativeInput', 'poliswagBridge',
       '__poliswagNoteChallenge', 'pageLogic', 'inputSim',
     ].filter((name) => name in window);
     let webgl = null;

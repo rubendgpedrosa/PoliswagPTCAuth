@@ -22,7 +22,7 @@ official Pokémon Trainer Club login site.
   when the extension closes the native-messaging connection.
 - **Background bot-check warming (optional, extension only):** while no login is
   running, the extension opens a private background window through the configured
-  proxy and loads the official PTC login site to collect Imperva bot-check cookies
+  proxy (or the browser's own connection, without a proxy list) and loads the official PTC login site to collect Imperva bot-check cookies
   and the `reese84` storage token in memory for that route. No credentials are sent;
   this traffic uses the user's proxies while the feature is enabled.
 - **Imperva resource activation (optional, extension only):** on an Error 15 page that

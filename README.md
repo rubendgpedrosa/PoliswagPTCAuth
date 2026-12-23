@@ -169,14 +169,28 @@ divides the logins between them.
 ## Several logins at the same time
 
 Dragonite controls how many logins it sends and how fast. The worker does the
-logins that it gets, up to its own limit. You do not need proxies in Dragonite. The
-proxies are in the worker.
+logins that it gets, up to its own limit.
+
+Dragonite starts one login on each proxy in its own proxy list. It then waits
+`login_delay` seconds before the next login on that proxy. Without proxies, Dragonite
+starts only one login for each `login_delay`.
+
+To get several logins at the same time:
+
+1. Add proxies to Dragonite's proxy list. Use one proxy for each connection that your
+   workers use.
+2. Set these values in Dragonite's configuration:
 
 ```toml
 [auth.ptc]
+login_delay = 120                 # seconds between two logins on the same proxy
 token_init_concurrency = 5        # logins Dragonite sends at the same time
 token_init_interval_seconds = 30  # time between logins, for each Dragonite thread
 ```
+
+The worker opens the login page through its own proxies, not through Dragonite's. If
+Dragonite has more proxies than the workers have connections, each connection gets
+logins more often than `login_delay`.
 
 - **Browser extension:** it does one login at a time. Set `token_init_concurrency` to
   the number of control tabs that you use, for example `1`.
@@ -190,7 +204,8 @@ docker logs poliswag-passport
 ```
 
 Each new login shows as a `login-code request` line. If these lines come some
-seconds apart, Dragonite sends the logins one at a time.
+seconds apart, Dragonite sends the logins one at a time. Make sure that Dragonite's
+proxy list has more than one proxy.
 
 ## Keep these running
 
@@ -294,21 +309,41 @@ The control tab and the Android app show the most likely cause.
 2. If the logins stop during a captcha, increase the two time limits. See
    [step 2](#2-connect-dragonite-to-the-helper).
 
-### An account has a wrong password
+### PTC refuses a login
 
-PTC refuses an incorrect password in one of two ways:
-
-- **The login page says that the password is incorrect.** The helper keeps a record of
-  that username and password. It then answers `INVALID` and does not try them again
+- **The login page says that the password is incorrect.** The account is the cause. The
+  helper keeps a record of that username and password. It then answers `INVALID` and
+  does not try them again until it restarts.
+- **The login page says that PTC is unable to log you in to this account.** PTC banned the
+  account. The helper answers `BANNED` and does not try that username and password again
   until it restarts.
-- **The log shows "refused by the PTC login (HTTP 403): check the account".** The
-  helper does not keep a record. Dragonite can send the same account again and again,
-  and each refusal makes the proxy rest.
+- **The log shows "refused by PTC after the login was sent (HTTP 403)".** The account,
+  the connection or the saved cookies can be the cause. Each refusal makes the proxy
+  rest. After 2 refusals in a row, the helper answers `INVALID` and does not try that
+  username and password again until it restarts. The helper's log then shows "PTC refused
+  this account 2 times in a row".
+- **The login page says "An unexpected error occurred. Please contact Customer
+  Support."** This is the page that PTC shows with the HTTP 403.
 
-To correct this:
+To find the cause of a 403, compare the `result` lines in the helper's log. The `route=`
+value shows the connection of each login. `direct` is the worker's own connection.
+
+- If other accounts log in on the same route, the connection is probably good.
+- If the same account logs in on a different route, the account is good.
+- If an account gets a 403 on two routes that work for other accounts, the account is
+  probably the cause.
+
+If the account is the cause:
 
 1. Log in to that account by hand to make sure that the password is correct.
 2. Correct the password in Dragonite, or disable the account in Dragonite.
+
+Dragonite stops the use of an account after the answer `INVALID` or `BANNED`. To try the
+account again:
+
+1. Restart the helper. This step is not necessary if you changed the password.
+2. Set `invalid` and `auth_banned` to `0` for the account in Dragonite's database.
+3. Reload the accounts in Dragonite.
 
 ## Use it away from home (Tailscale)
 

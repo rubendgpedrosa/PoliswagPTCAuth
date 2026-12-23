@@ -515,7 +515,7 @@ class WebViewJobRunner(
                     // Every refusal rests the proxy (WorkerService skips rotating ones). Only
                     // the phone's own connection keeps going after PTC refuses an account:
                     // a rest there would block the next valid account.
-                    val routeFailed = proxy != null || !reason.startsWith("refused by the PTC login")
+                    val routeFailed = proxy != null || reason != Protocol.PTC_REFUSED
                     finishWithResult(
                         Protocol.STATUS_ERROR,
                         null,

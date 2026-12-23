@@ -82,12 +82,13 @@ class ProtocolTest {
     fun serializeResult_includesReasonCategoryRouteAndEngine() {
         val json = JSONObject(Protocol.serializeResult(
             "id", Protocol.STATUS_ERROR, reason = "blocked by Imperva", category = "blocked",
-            routeFailed = true, engine = "android-webview 130"
+            routeFailed = true, engine = "android-webview 130", route = "http://192.0.2.1:8080"
         ))
         assertEquals("blocked by Imperva", json.getString("reason"))
         assertEquals("blocked", json.getString("category"))
         assertTrue(json.getBoolean("route_failed"))
         assertEquals("android-webview 130", json.getString("engine"))
+        assertEquals("http://192.0.2.1:8080", json.getString("route"))
     }
 
     @Test
@@ -153,7 +154,7 @@ class ProtocolTest {
         val edge = mapOf("X-Iinfo" to "5-123-0 PNNN RT(1 2) q(0 -1 -1 -1) r(0 -1) B15(4,200,0) U18", "Content-Type" to "text/html")
         assertTrue(Protocol.blockReason(403, edge).startsWith("blocked by Imperva"))
         val origin = mapOf("x-iinfo" to "5-123-0 0NNN RT(1 2) q(0 0 0 -1) r(1 1) U5", "content-type" to "text/html; charset=utf-8")
-        assertTrue(Protocol.blockReason(403, origin).startsWith("refused by the PTC login"))
+        assertEquals(Protocol.PTC_REFUSED, Protocol.blockReason(403, origin))
         assertEquals("HTTP 403 on the login", Protocol.blockReason(403, emptyMap()))
         assertEquals("HTTP 429 on the login", Protocol.blockReason(429, edge))
     }

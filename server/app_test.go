@@ -98,8 +98,18 @@ func TestLoginSuccess(t *testing.T) {
 	}
 }
 
+// logLines collects log lines; a channel, because the server logs from other goroutines.
+type logLines chan string
+
+func (l logLines) Write(p []byte) (int, error) {
+	l <- string(p)
+	return len(p), nil
+}
+
 func TestJobTimeoutAndResultMetadata(t *testing.T) {
-	ts, stats := newTestServer(2*time.Second, "")
+	logs := make(logLines, 50)
+	stats := NewStatsStore("")
+	ts := httptest.NewServer(NewApp(NewJobQueue(2*time.Second), "", stats, log.New(logs, "", 0)).Handler())
 	defer ts.Close()
 	conn := openExtension(t, ts.URL)
 	defer conn.Close()
@@ -111,7 +121,7 @@ func TestJobTimeoutAndResultMetadata(t *testing.T) {
 			_ = conn.WriteJSON(map[string]any{
 				"type": "result", "id": msg["id"], "status": "ERROR",
 				"reason": "blocked by Imperva", "category": "blocked",
-				"route_failed": true, "engine": "android-webview 130.0",
+				"route_failed": true, "engine": "android-webview 130.0", "route": "http://192.0.2.1:8080",
 			})
 		}
 	}()
@@ -134,6 +144,14 @@ func TestJobTimeoutAndResultMetadata(t *testing.T) {
 	}
 	if snap.Engines["android-webview 130.0"] != 1 {
 		t.Fatalf("engines = %+v", snap.Engines)
+	}
+	for found := false; !found; {
+		select {
+		case line := <-logs:
+			found = strings.Contains(line, " route=http://192.0.2.1:8080 ")
+		default:
+			t.Fatal("result log has no route")
+		}
 	}
 }
 
@@ -781,4 +799,40 @@ func TestInvalidCredentialsNotTriedAgain(t *testing.T) {
 	if res.StatusCode != 200 || body["status"] != "SUCCESS" {
 		t.Fatalf("new password: unexpected response: %d %+v", res.StatusCode, body)
 	}
+}
+
+func TestRefusedAccountBecomesInvalid(t *testing.T) {
+	ts, stats := newTestServer(2*time.Second, "")
+	defer ts.Close()
+	refusedText := "refused by the PTC login (HTTP 403): check the account" // v1.6.5 to v1.10.1
+	replies := map[string]map[string]any{
+		"dead":    {"status": "ERROR", "route_failed": true, "reason": refusedText},
+		"blocked": {"status": "ERROR", "route_failed": true, "reason": "blocked by Imperva (HTTP 403): this IP is refused"},
+		"banned":  {"status": "BANNED"},
+		"good":    {"status": "SUCCESS", "login_code": "c"},
+	}
+	var next string // the reply for the next login; a login runs before postLogin returns
+	ext := stubExtension(t, ts.URL, func(map[string]any) map[string]any { return replies[next] })
+	defer ext.Close()
+	login := func(user, password, reply string, wantCode int, wantRun bool) {
+		t.Helper()
+		next = reply
+		before := stats.Snapshot().Total
+		res, body := postLogin(t, ts.URL, JobPayload{Username: user, Password: password, URL: testJobURL}, nil)
+		if ran := stats.Snapshot().Total > before; res.StatusCode != wantCode || ran != wantRun {
+			t.Fatalf("%s/%s: got %d %+v, ran=%v; want %d, ran=%v", user, reply, res.StatusCode, body, ran, wantCode, wantRun)
+		}
+	}
+
+	// A success starts the count again, and a blocked connection does not count.
+	login("ash", "p", "dead", 500, true)
+	login("ash", "p", "good", 200, true)
+	login("ash", "p", "dead", 500, true)
+	login("ash", "p", "blocked", 500, true)
+	login("ash", "p", "dead", 400, true)
+	login("ash", "p", "good", 400, false) // known as invalid: no login runs
+	login("misty", "p", "good", 200, true)
+	login("ash", "new", "good", 200, true)
+	login("brock", "p", "banned", 418, true)
+	login("brock", "p", "good", 418, false) // known as banned: no login runs
 }

@@ -503,7 +503,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding(dp(24), dp(8), dp(24), 0)
             addView(field)
         }
-        val dialog = AlertDialog.Builder(this, R.style.Theme_PoliswagPassport_Dialog)
+        val dialog = AlertDialog.Builder(this, R.style.Theme_PoliswagPTCAuth_Dialog)
             .setTitle(title)
             .setView(container)
             .setPositiveButton("Save") { _, _ ->
