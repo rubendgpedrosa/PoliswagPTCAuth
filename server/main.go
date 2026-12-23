@@ -200,7 +200,7 @@ func serve(cfg Config, logger *log.Logger) error {
 
 	errCh := make(chan error, 2)
 	go func() {
-		logger.Printf("poliswag passport listening on http://%s (job timeout %s)", httpServer.Addr, cfg.JobTimeout)
+		logger.Printf("PoliswagPTCAuth listening on http://%s (job timeout %s)", httpServer.Addr, cfg.JobTimeout)
 		errCh <- httpServer.ListenAndServe()
 	}()
 
@@ -215,7 +215,7 @@ func serve(cfg Config, logger *log.Logger) error {
 				ReadHeaderTimeout: 10 * time.Second,
 			}
 			go func() {
-				logger.Printf("poliswag passport wss listening on wss://%s/ws", wssServer.Addr)
+				logger.Printf("PoliswagPTCAuth wss listening on wss://%s/ws", wssServer.Addr)
 				errCh <- wssServer.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
 			}()
 		}

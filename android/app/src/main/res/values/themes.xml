@@ -2,7 +2,7 @@
 <resources>
     <!-- Always dark, edge to edge in the page background so no light band shows at the
          status or navigation bar. Colors match Ui.kt. -->
-    <style name="Theme.PoliswagPassport" parent="Theme.AppCompat.NoActionBar">
+    <style name="Theme.PoliswagPTCAuth" parent="Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:statusBarColor">@color/background</item>
         <item name="android:navigationBarColor">@color/background</item>
@@ -17,7 +17,7 @@
 
     <!-- A dialog is floating chrome, so it keeps the system's shadow, but it sits on the
          same card colour as the panel that opened it and keeps the ember accents. -->
-    <style name="Theme.PoliswagPassport.Dialog" parent="ThemeOverlay.AppCompat.Dialog.Alert">
+    <style name="Theme.PoliswagPTCAuth.Dialog" parent="ThemeOverlay.AppCompat.Dialog.Alert">
         <item name="colorAccent">@color/primary_light</item>
         <item name="android:colorAccent">@color/primary_light</item>
         <item name="android:colorBackgroundFloating">@color/card</item>

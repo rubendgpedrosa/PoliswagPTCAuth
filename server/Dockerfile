@@ -1,4 +1,4 @@
-# Poliswag Passport helper, for running next to Dragonite.
+# PoliswagPTCAuth helper, for running next to Dragonite.
 # Build from the server/ directory:  docker build -t poliswag-passport server
 FROM golang:1.22-alpine AS build
 WORKDIR /src

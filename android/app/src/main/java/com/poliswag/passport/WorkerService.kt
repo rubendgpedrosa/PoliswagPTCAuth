@@ -77,7 +77,7 @@ class WorkerService : Service(), SlotListener {
         createNotificationChannels()
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PoliswagPassport:JobWakeLock").apply {
+        wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PoliswagPTCAuth:JobWakeLock").apply {
             setReferenceCounted(false)
         }
     }
