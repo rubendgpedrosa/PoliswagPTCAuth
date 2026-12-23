@@ -445,7 +445,8 @@ class WorkerService : Service(), SlotListener {
             reason = result.reason,
             category = Protocol.outcomeCategory(result.status, result.reason, result.routeFailed),
             routeFailed = result.routeFailed,
-            engine = result.engine
+            engine = result.engine,
+            route = finished.route
         )
         sendResultPayload(payload)
 

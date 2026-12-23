@@ -257,7 +257,7 @@ async def run_test(case):
         ok = bool(
             result
             and result.get("status") == "ERROR"
-            and result.get("reason", "").startswith("refused by the PTC login")
+            and result.get("reason", "").startswith("refused by PTC")
             and result.get("route_failed") is True
         )
     else:

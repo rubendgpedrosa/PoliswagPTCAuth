@@ -309,21 +309,41 @@ The control tab and the Android app show the most likely cause.
 2. If the logins stop during a captcha, increase the two time limits. See
    [step 2](#2-connect-dragonite-to-the-helper).
 
-### An account has a wrong password
+### PTC refuses a login
 
-PTC refuses an incorrect password in one of two ways:
-
-- **The login page says that the password is incorrect.** The helper keeps a record of
-  that username and password. It then answers `INVALID` and does not try them again
+- **The login page says that the password is incorrect.** The account is the cause. The
+  helper keeps a record of that username and password. It then answers `INVALID` and
+  does not try them again until it restarts.
+- **The login page says that PTC is unable to log you in to this account.** PTC banned the
+  account. The helper answers `BANNED` and does not try that username and password again
   until it restarts.
-- **The log shows "refused by the PTC login (HTTP 403): check the account".** The
-  helper does not keep a record. Dragonite can send the same account again and again,
-  and each refusal makes the proxy rest.
+- **The log shows "refused by PTC after the login was sent (HTTP 403)".** The account,
+  the connection or the saved cookies can be the cause. Each refusal makes the proxy
+  rest. After 2 refusals in a row, the helper answers `INVALID` and does not try that
+  username and password again until it restarts. The helper's log then shows "PTC refused
+  this account 2 times in a row".
+- **The login page says "An unexpected error occurred. Please contact Customer
+  Support."** This is the page that PTC shows with the HTTP 403.
 
-To correct this:
+To find the cause of a 403, compare the `result` lines in the helper's log. The `route=`
+value shows the connection of each login. `direct` is the worker's own connection.
+
+- If other accounts log in on the same route, the connection is probably good.
+- If the same account logs in on a different route, the account is good.
+- If an account gets a 403 on two routes that work for other accounts, the account is
+  probably the cause.
+
+If the account is the cause:
 
 1. Log in to that account by hand to make sure that the password is correct.
 2. Correct the password in Dragonite, or disable the account in Dragonite.
+
+Dragonite stops the use of an account after the answer `INVALID` or `BANNED`. To try the
+account again:
+
+1. Restart the helper. This step is not necessary if you changed the password.
+2. Set `invalid` and `auth_banned` to `0` for the account in Dragonite's database.
+3. Reload the accounts in Dragonite.
 
 ## Use it away from home (Tailscale)
 

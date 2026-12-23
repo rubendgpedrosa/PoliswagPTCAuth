@@ -1573,6 +1573,7 @@ function sendResult(msg) {
   if (msg.reason) body.reason = String(msg.reason).slice(0, 240);
   if (msg.category) body.category = msg.category;
   if (msg.route_failed === true) body.route_failed = true;
+  if (msg.route) body.route = msg.route;
   const payload = JSON.stringify(body);
   if (ws && ws.readyState === WebSocket.OPEN) {
     try {
@@ -1952,6 +1953,7 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
     reason: result.reason,
     category: outcomeCategory(result),
     route_failed: result.routeFailed === true,
+    route: proxies.routeOf(job.route),
   });
   // Annotate non-success outcomes with the reason or the last page state seen, so the
   // log explains *why* a job ended (the server only sees the final status).
@@ -2253,7 +2255,7 @@ if (chrome.webRequest && chrome.webRequest.onCompleted) {
         const edgeChallenge = /main-iframe|_incapsula_resource|content="noindex, nofollow"/i.test(text || '');
         const accountRefused = !imperva && !edgeChallenge && pageLogic.isPtcRefusal(code, picked);
         const reason = accountRefused
-          ? 'refused by the PTC login (HTTP 403): check the account'
+          ? 'refused by PTC after the login was sent (HTTP 403): account, connection or cookies'
           : imperva
           ? `blocked by Imperva (Error ${imperva.code}: ${imperva.reason}): this IP is refused before the login`
           : edgeError15

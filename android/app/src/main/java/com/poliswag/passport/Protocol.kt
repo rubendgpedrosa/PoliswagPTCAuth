@@ -35,6 +35,10 @@ object Protocol {
     const val STATUS_BANNED = "BANNED"
     const val STATUS_ERROR = "ERROR"
 
+    /** PTC itself answered 403: the 403 does not say which of the three it is. */
+    const val PTC_REFUSED =
+        "refused by PTC after the login was sent (HTTP 403): account, connection or cookies"
+
     fun parseIncoming(text: String): IncomingMessage? {
         val obj = try {
             JSONObject(text)
@@ -75,7 +79,8 @@ object Protocol {
         reason: String? = null,
         category: String? = null,
         routeFailed: Boolean = false,
-        engine: String? = null
+        engine: String? = null,
+        route: String? = null
     ): String {
         val obj = JSONObject()
             .put("type", "result")
@@ -88,6 +93,7 @@ object Protocol {
         if (!category.isNullOrEmpty()) obj.put("category", category)
         if (routeFailed) obj.put("route_failed", true)
         if (!engine.isNullOrEmpty()) obj.put("engine", engine.take(80))
+        if (!route.isNullOrEmpty()) obj.put("route", route)
         return obj.toString()
     }
 
@@ -171,7 +177,7 @@ object Protocol {
             code == 403 && Regex("\\bB15\\b").containsMatchIn(iinfo) && !type.contains("charset", ignoreCase = true) ->
                 "blocked by Imperva (HTTP 403): this IP is refused"
             code == 403 && iinfo.isNotEmpty() ->
-                "refused by the PTC login (HTTP 403): check the account"
+                PTC_REFUSED
             else -> "HTTP $code on the login"
         }
     }

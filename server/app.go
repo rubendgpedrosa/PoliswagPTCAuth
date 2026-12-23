@@ -59,14 +59,24 @@ type App struct {
 	mu      sync.Mutex
 	workers map[string]*workerConn // connected workers by worker ID
 	owners  map[string]*workerConn // job ID -> connection it was dispatched on
-	// invalid holds username+password pairs that PTC refused. Dragonite retries them,
-	// and each retry is a real login that can rest the route. Hashed: no passwords kept.
+	// final holds the answer (INVALID or BANNED) for username+password pairs that PTC
+	// refused. Dragonite retries them, and each retry is a real login that can rest the
+	// route. Hashed: no passwords kept.
 	// shortcut: in memory only, so a helper restart tries each one once more.
-	invalid map[[32]byte]bool
+	final map[[32]byte]string
+	// refused counts the PTC 403s in a row for the same kind of pair. A success removes it.
+	refused map[[32]byte]int
 
 	proxies       string // last text read from proxiesPath
 	proxiesLoaded bool
 }
+
+// PTC answers a login with a 403 and "An unexpected error occurred. Please contact
+// Customer Support." when it refuses the account. A connection problem can look the
+// same one time, and so can reused cookies: the worker drops those after a refusal, so
+// the second try is a clean one. After that the answer is INVALID, as for a wrong
+// password: Dragonite stops only on that one.
+const refusalLimit = 2
 
 type workerConn struct {
 	id     string
@@ -88,6 +98,7 @@ type wsMessage struct {
 	Reason      string `json:"reason,omitempty"`
 	Category    string `json:"category,omitempty"`
 	RouteFailed bool   `json:"route_failed,omitempty"`
+	Route       string `json:"route,omitempty"` // proxy without its password, or "direct"
 	Engine      string `json:"engine,omitempty"`
 	// Sent in a "capabilities" message.
 	Client       string `json:"client,omitempty"`
@@ -142,7 +153,8 @@ func NewApp(queue *JobQueue, authSecret string, stats *StatsStore, logger *log.L
 		grace:       defaultReconnectGrace,
 		workers:     make(map[string]*workerConn),
 		owners:      make(map[string]*workerConn),
-		invalid:     make(map[[32]byte]bool),
+		final:       make(map[[32]byte]string),
+		refused:     make(map[[32]byte]int),
 	}
 }
 
@@ -261,11 +273,11 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 
 	creds := sha256.Sum256([]byte(payload.Username + "\x00" + payload.Password))
 	a.mu.Lock()
-	knownInvalid := a.invalid[creds]
+	final := a.final[creds]
 	a.mu.Unlock()
-	if knownInvalid {
-		a.logger.Printf("[http] %s: these credentials were refused before, not trying again", payload.Username)
-		code, body := toHTTP(AuthResult{Status: "INVALID"})
+	if final != "" {
+		a.logger.Printf("[http] %s: these credentials were refused before (%s), not trying again", payload.Username, final)
+		code, body := toHTTP(AuthResult{Status: final})
 		sendJSON(w, code, body)
 		return
 	}
@@ -290,13 +302,24 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 		a.sendCancel(id, result.Status, payload.Username)
 	}
 	a.release(id)
+	a.mu.Lock()
+	if strings.HasPrefix(result.Reason, "refused by") { // the workers' text for a PTC 403
+		a.refused[creds]++
+		if a.refused[creds] >= refusalLimit {
+			a.logger.Printf("[http] %s: PTC refused this account %d times in a row, so it counts as invalid",
+				payload.Username, a.refused[creds])
+			result.Status = "INVALID"
+		}
+	}
+	switch result.Status {
+	case "INVALID", "BANNED":
+		a.final[creds] = result.Status
+	case "SUCCESS":
+		delete(a.refused, creds)
+	}
+	a.mu.Unlock()
 	a.stats.RecordResult(result.Status, result.Category)
 	a.stats.RecordEngine(result.Engine)
-	if result.Status == "INVALID" {
-		a.mu.Lock()
-		a.invalid[creds] = true
-		a.mu.Unlock()
-	}
 	if result.Status == "CANCELLED" {
 		return // nobody is listening for the response
 	}
@@ -429,6 +452,9 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 			detail := ""
 			if msg.Category != "" {
 				detail += " category=" + msg.Category
+			}
+			if msg.Route != "" {
+				detail += " route=" + msg.Route
 			}
 			if msg.Engine != "" {
 				detail += " engine=" + msg.Engine

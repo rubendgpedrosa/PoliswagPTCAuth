@@ -92,7 +92,7 @@ per-worker, per-route token for provider sticky-session syntax.
 Worker → helper:
 
 ```json
-{"type": "result", "id": "<uuid>", "status": "SUCCESS | INVALID | BANNED | ERROR", "login_code": "<code, SUCCESS only>", "route_failed": false, "reason": "…", "category": "…", "engine": "…"}
+{"type": "result", "id": "<uuid>", "status": "SUCCESS | INVALID | BANNED | ERROR", "login_code": "<code, SUCCESS only>", "route_failed": false, "reason": "…", "category": "…", "engine": "…", "route": "…"}
 {"type": "challenge", "id": "<uuid>"}
 {"type": "capabilities", "client": "extension | android", "engine": "…", "trusted_input": true, "manual_login": false}
 ```
@@ -110,11 +110,16 @@ Worker → helper:
   stays unrecognized for 25 s ends the job with `ERROR` but does not rest the route.
 - `reason` (optional): short human-readable detail for logs and diagnostics (for
   example "blocked by Imperva (Error 15)" or "local queue timeout").
+  If PTC answers the submitted login with a 403, start the text with `refused by`. The
+  helper counts these and answers `INVALID` after 2 in a row.
 - `category` (optional): short machine-readable outcome label for helper statistics
   (`success`, `invalid`, `banned`, `blocked`, `no_captcha`, `proxy`, `local_timeout`,
   `load_error`, `unknown_page`, `crashed`, …).
 - `engine` (optional): browser engine label, for example `android-webview 130.0…`.
   The helper groups statistics by it.
+- `route` (optional): the connection that the login used. It is `direct` for the
+  worker's own connection, or the proxy as `http://host:port`. It never contains the
+  username or password of the proxy. The helper writes it in the log.
 
 - `challenge`: a captcha/bot check needs a human. Only used for stats; the job
   stays open until a `result` or a `cancel`.
