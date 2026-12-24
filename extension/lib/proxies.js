@@ -6,10 +6,20 @@
 
   const SCHEMES = ['http', 'https', 'socks5'];
   const ROTATING = /^rotating\s+/i;
+  const GEO_LOOKUP_HOSTS = ['ipwho.is', 'ipinfo.io'];
+  const COUNTRY_LOCALES = {
+    US: 'en-US', CA: 'en-CA', GB: 'en-GB', IE: 'en-IE', AU: 'en-AU', NZ: 'en-NZ', ZA: 'en-ZA', IN: 'en-IN', SG: 'en-SG',
+    DE: 'de-DE', AT: 'de-AT', CH: 'de-CH', FR: 'fr-FR', BE: 'fr-BE', LU: 'fr-LU', ES: 'es-ES', PT: 'pt-PT', BR: 'pt-BR',
+    IT: 'it-IT', NL: 'nl-NL', PL: 'pl-PL', SE: 'sv-SE', NO: 'nb-NO', DK: 'da-DK', FI: 'fi-FI', CZ: 'cs-CZ', GR: 'el-GR',
+    TR: 'tr-TR', RU: 'ru-RU', UA: 'uk-UA', JP: 'ja-JP', KR: 'ko-KR', CN: 'zh-CN', TW: 'zh-TW', HK: 'zh-HK', TH: 'th-TH',
+    VN: 'vi-VN', ID: 'id-ID', MY: 'ms-MY', PH: 'en-PH', MX: 'es-MX', AR: 'es-AR', CL: 'es-CL', CO: 'es-CO', PE: 'es-PE',
+    AE: 'ar-AE', SA: 'ar-SA', IL: 'he-IL', EG: 'ar-EG', HU: 'hu-HU', RO: 'ro-RO', BG: 'bg-BG', HR: 'hr-HR', SK: 'sk-SK',
+    SI: 'sl-SI', LT: 'lt-LT', LV: 'lv-LV', EE: 'et-EE', IS: 'is-IS', MT: 'en-MT',
+  };
 
   // Every host of one login: the PTC login page, the code redirect page, and hCaptcha.
   // A '*.' host means the domain itself and each subdomain.
-  const LOGIN_HOSTS = ['access.pokemon.com', 'www.pokemongolive.com', '*.hcaptcha.com'];
+  const LOGIN_HOSTS = ['*.pokemon.com', 'www.pokemongolive.com', '*.hcaptcha.com'];
 
   // The same hosts as match patterns for the urls filters; a wildcard covers the bare domain.
   function loginHostPatterns() {
@@ -108,17 +118,25 @@
     if (scheme === 'socks5' && username) {
       throw new Error('socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5');
     }
-    const proxy = { scheme, host, port, username, password };
+    const proxy = { scheme, host: host.toLowerCase(), port, username, password };
     if (rotating) proxy.rotating = true;
-    if (timezone) proxy.timezone = timezone;
-    if (locale) proxy.locale = locale;
+    if (timezone) {
+      proxy.timezone = timezone;
+      proxy.hintTimezone = timezone;
+    }
+    if (locale) {
+      proxy.locale = locale;
+      proxy.hintLocale = locale;
+    }
     return proxy;
   }
 
   // Blank lines and # comments are skipped. LOCAL is the browser's own connection, as
   // one more route. A list with no valid proxy gives no route at all, unless it holds
   // LOCAL or is blank. A login then refuses to run.
-  function parseList(text) {
+  // oneUserPerAddress: a browser keeps the first user of a host:port and sends it for all
+  // others too, so a second user there would leave through the first user's exit.
+  function parseList(text, { oneUserPerAddress = false } = {}) {
     const proxies = [];
     const errors = [];
     let local = false;
@@ -130,7 +148,12 @@
         return;
       }
       try {
-        proxies.push(parseLine(line));
+        const proxy = parseLine(line);
+        if (oneUserPerAddress
+            && proxies.some((p) => routeOf(p) === routeOf(proxy) && routeKey(p) !== routeKey(proxy))) {
+          throw new Error('this host:port is already on the list with a different user or password; only the first is used');
+        }
+        proxies.push(proxy);
       } catch (err) {
         errors.push(`line ${index + 1}: ${err.message}`);
       }
@@ -163,6 +186,17 @@
     return JSON.stringify([routeOf(proxy), proxy.username || '', proxy.password || '']);
   }
 
+  // Per-exit bot-check state also depends on the explicit TZ=/LANG= hints: changing
+  // a hint changes the browser environment that earned the cookies. Timezone/locale
+  // derived from the exit lookup are not hints and keep the same key.
+  function stateKey(proxy) {
+    if (!proxy) return 'direct';
+    return JSON.stringify([
+      routeOf(proxy), proxy.username || '', proxy.password || '',
+      proxy.hintTimezone || '', proxy.hintLocale || '',
+    ]);
+  }
+
   // Accept-Language value for a route's locale hint. A bare language such as "en"
   // must not repeat itself ("en;q=0.9" would be malformed-ish and looks odd).
   function acceptLanguage(locale) {
@@ -174,12 +208,58 @@
     return `${tag},${primary};q=0.9`;
   }
 
-  // Chrome: a PAC script that sends only the login hosts through the proxy, so the rest
-  // of the browser keeps its own connection. Plain ES5: Chrome's PAC engine is limited.
-  function pacScript(proxy) {
+  function isValidIp(value) {
+    if (typeof value !== 'string') return false;
+    const ip = value.trim();
+    if (!ip || ip.length > 45) return false;
+    if (ip.includes(':')) return /^[0-9a-fA-F:.]+$/.test(ip) && ip.includes(':');
+    const parts = ip.split('.');
+    return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+  }
+
+  // Parses an ipwho.is or ipinfo.io JSON response into the proxy's exit IP and
+  // timezone. Returns null for anything that is not a valid profile.
+  function parseGeoProfile(body) {
+    try {
+      const data = typeof body === 'string' ? JSON.parse(body) : body;
+      if (!data || typeof data !== 'object' || data.success === false) return null;
+      const ip = typeof data.ip === 'string' ? data.ip.trim() : '';
+      if (!isValidIp(ip)) return null;
+      let timezone = '';
+      if (typeof data.timezone === 'string') timezone = data.timezone;
+      else if (data.timezone && typeof data.timezone === 'object') timezone = data.timezone.id || '';
+      timezone = String(timezone || '').trim();
+      if (!timezone) return null;
+      try {
+        if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
+          new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+        }
+      } catch {
+        return null;
+      }
+      const rawCountry = data.country_code || data.country || '';
+      const country = /^[A-Za-z]{2}$/.test(String(rawCountry).trim())
+        ? String(rawCountry).trim().toUpperCase()
+        : '';
+      const locale = country && COUNTRY_LOCALES[country] ? COUNTRY_LOCALES[country] : '';
+      const profile = { ip, timezone };
+      if (country) profile.country = country;
+      if (locale) profile.locale = locale;
+      return profile;
+    } catch {
+      return null;
+    }
+  }
+
+  // Chrome: a PAC script that sends only the login hosts (and optionally the geo-IP
+  // lookup hosts) through the proxy, so the rest of the browser keeps its own
+  // connection. Plain ES5: Chrome's PAC engine is limited.
+  function pacScript(proxy, options) {
     const kind = { http: 'PROXY', https: 'HTTPS', socks5: 'SOCKS5' }[proxy.scheme];
     const target = JSON.stringify(`${kind} ${hostPort(proxy)}`);
-    const test = LOGIN_HOSTS.map((host) => {
+    const hosts = LOGIN_HOSTS.slice();
+    if (options && options.geoLookup) hosts.push(...GEO_LOOKUP_HOSTS);
+    const test = hosts.map((host) => {
       if (!host.startsWith('*.')) return `host === ${JSON.stringify(host)}`;
       // The leading dot makes the bare domain match and evilhcaptcha.com not.
       return `("." + host).slice(-${host.length - 1}) === ${JSON.stringify(host.slice(1))}`;
@@ -200,8 +280,9 @@
   }
 
   const api = {
-    parseLine, parseList, label, routeOf, routeKey, loginHostPatterns,
+    parseLine, parseList, label, routeOf, routeKey, stateKey, loginHostPatterns,
     acceptLanguage, pacScript, firefoxProxyInfo,
+    GEO_LOOKUP_HOSTS, isValidIp, parseGeoProfile, COUNTRY_LOCALES,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.proxies = api;

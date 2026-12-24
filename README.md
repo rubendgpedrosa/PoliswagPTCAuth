@@ -411,9 +411,10 @@ helper, the extension uses the browser's own connection.
    [Settings](#settings)). In Docker, mount the file into the container.
 
 The helper sends the list to the extension when the extension connects, and again
-when the file changes. Each login uses the next proxy on the list. The PTC login
-site, the page that PTC opens after a good login (`www.pokemongolive.com`) and the
-hCaptcha page go through the proxy. The rest of the browser keeps its own connection.
+when the file changes. Each login uses the next proxy on the list. All
+`pokemon.com` sites, the page that PTC opens after a good login
+(`www.pokemongolive.com`) and the hCaptcha page go through the proxy. The rest of the
+browser keeps its own connection.
 In Chrome, Edge and Brave the proxy setting applies to all tabs, because these
 browsers have one proxy setting for the whole browser.
 
@@ -435,10 +436,24 @@ To use the browser's own connection, write a `LOCAL` line.
 A proxy with `ROTATING` before it does not rest. When all proxies rest, each new login
 fails immediately with a clear error.
 
+In Chrome/Edge/Brave, while a proxied login uses a non-rotating proxy, the extension
+also asks `ipwho.is` (falling back to `ipinfo.io`) through that proxy for its exit IP
+and timezone, and applies the timezone (and a default locale when the exit country is
+known) to the login tab. The lookup hosts are routed
+by the same PAC rule only while a proxied login runs; grant the extension's host
+permissions if the browser asks. Firefox/Zen use the proxy line's `TZ=`/`LANG=`
+hints instead. A rotating proxy skips the exit lookup because its IP changes per
+request.
+
 Also know this:
 
 - A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
   or a SOCKS5 proxy that accepts your IP address.
+- In Firefox, a proxy with a password needs Firefox 126 or later.
+- Use each `host:port` with one user only. A browser can keep the first user of an
+  address and send it for the other users too. Thus the extension uses only the first
+  line, and it writes an error in the log for each other line. If you change the user
+  of an address, restart the browser.
 - In Chrome, the logins that wait for their turn count against the helper's time
   limit (70 seconds by default). Keep Dragonite's `token_init_concurrency` low.
 - If the login page does not load through a proxy, that login fails in some
@@ -447,8 +462,8 @@ Also know this:
   connects without the proxy. Example: a different extension controls the proxy
   setting.
 - To give the login page the timezone and language of the proxy, add them to the line.
-  Example: `host:port TZ=Europe/London LANG=en-GB`. This works in Chrome, Edge and
-  Brave.
+  Example: `host:port TZ=Europe/London LANG=en-GB`. This works in Chrome, Edge,
+  Brave and the Android app, and a hint takes priority over the lookup.
 
 ---
 

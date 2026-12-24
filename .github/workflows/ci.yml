@@ -46,6 +46,39 @@ jobs:
       - name: Build Docker image
         run: docker build -t poliswag-passport:ci server
 
+  firefox-worker:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Firefox worker dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: tools/firefox-worker
+
+      - name: Install Playwright Firefox
+        run: npx playwright install --with-deps firefox
+        working-directory: tools/firefox-worker
+
+      - name: Install fixture dependencies
+        run: python3 -m pip install -r requirements.txt
+        working-directory: tools/firefox-worker
+
+      - name: Run Firefox worker fixture tests
+        run: python3 test_fixture.py
+        working-directory: tools/firefox-worker
+
   android:
     runs-on: ubuntu-latest
 

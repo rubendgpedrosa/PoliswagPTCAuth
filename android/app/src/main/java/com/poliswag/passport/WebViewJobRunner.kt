@@ -105,9 +105,11 @@ class WebViewJobRunner(
     private var impervaReloadScheduled = false
     private var impervaReloaded = false
     private var expectedTimezone = ""
+    private var expectedLocale = ""
 
     /** The key for the Imperva cookies of this exit; never shown (see Proxies.routeKey). */
     private val routeKey = Proxies.routeKey(proxy)
+    private val impervaKey = Proxies.stateKey(proxy)
     var lastState: String? = null
         private set
 
@@ -129,7 +131,17 @@ class WebViewJobRunner(
     }
 
     fun start() {
-        mainHandler.post { startOnMain() }
+        val p = proxy
+        if (p == null || p.rotating) {
+            mainHandler.post { startOnMain(null) }
+        } else {
+            Thread {
+                val profile = ProxyProfileLookup.fetch(p)
+                mainHandler.post {
+                    if (!finished) startOnMain(profile)
+                }
+            }.start()
+        }
     }
 
     fun cancel() {
@@ -141,7 +153,7 @@ class WebViewJobRunner(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startOnMain() {
+    private fun startOnMain(profile: ProxyProfile?) {
         if (finished) return
         // The page script reports back through a web message listener. Without it the
         // job could never finish, so fail now instead of hanging until the timeout.
@@ -156,12 +168,40 @@ class WebViewJobRunner(
             return
         }
 
-        // Only the proxy line's own TZ= value: nothing but the login goes through the proxy.
-        expectedTimezone = proxy?.timezone.orEmpty()
-        val proxyConfigJson = expectedTimezone.ifEmpty { null }
-            ?.let { JSONObject().put("timezone", it).toString() }
-        val impervaState = if (reuseImpervaCookies) {
-            ImpervaCookies.takeState(routeKey)
+        if (proxy != null) {
+            if (proxy.rotating) {
+                onLog("job ${Protocol.shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only")
+            } else if (profile != null) {
+                onLog("job ${Protocol.shortId(job.id)} — proxy exit ${profile.exitIp} (${profile.timezone})")
+            } else if (proxy.timezone.isNotBlank()) {
+                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; using timezone ${proxy.timezone}")
+            } else {
+                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; timezone/WebRTC alignment skipped")
+            }
+        }
+        val proxyConfigJson = proxy?.let { p ->
+            val timezone = p.timezone.ifEmpty { profile?.timezone.orEmpty() }
+            val locale = p.locale.ifEmpty { profile?.locale.orEmpty() }
+            val exitIp = profile?.exitIp.orEmpty()
+            if (timezone.isEmpty() && exitIp.isEmpty() && locale.isEmpty()) {
+                null
+            } else {
+                try {
+                    JSONObject()
+                        .put("timezone", timezone)
+                        .put("exitIp", exitIp)
+                        .put("locale", locale)
+                        .toString()
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        }
+        expectedTimezone = proxy?.timezone.orEmpty().ifEmpty { profile?.timezone.orEmpty() }
+        expectedLocale = proxy?.locale.orEmpty().ifEmpty { profile?.locale.orEmpty() }
+        val reuseState = reuseImpervaCookies && proxy?.rotating != true
+        val impervaState = if (reuseState) {
+            ImpervaCookies.takeState(impervaKey)
         } else {
             ImpervaCookies.State(emptyList(), null)
         }
@@ -561,6 +601,12 @@ class WebViewJobRunner(
             WebStorage.getInstance().deleteAllData()
             wv.clearCache(true)
         }
+        // WebView sends the first user of a proxy address until the process ends, if the proxy
+        // still accepts it. Measured: WebStorageCompat.deleteBrowsingData does not drop it.
+        val oldUser = proxy?.let { userByAddress.put(it.rule, routeKey) }
+        if (oldUser != null && oldUser != routeKey) {
+            onLog("the user of ${proxy?.label} changed: stop the app fully and start it again, or Android can use the old user")
+        }
         cookieManager.removeAllCookies {
             if (reuseImpervaCookies) {
                 val state = restoredImpervaState
@@ -571,10 +617,23 @@ class WebViewJobRunner(
             cookieManager.flush()
             applyProxyThen {
                 if (!finished && webView === wv) {
-                    wv.loadUrl(job.url)
+                    val headers = if (expectedLocale.isNotEmpty()) {
+                        mapOf("Accept-Language" to acceptLanguage(expectedLocale))
+                    } else {
+                        emptyMap()
+                    }
+                    if (headers.isEmpty()) wv.loadUrl(job.url) else wv.loadUrl(job.url, headers)
                 }
             }
         }
+    }
+
+    private fun acceptLanguage(locale: String): String {
+        val tag = locale.trim()
+        if (tag.isEmpty()) return ""
+        val primary = tag.substringBefore('-')
+        if (primary.isEmpty() || primary.equals(tag, ignoreCase = true)) return tag
+        return "$tag,$primary;q=0.9"
     }
 
     /**
@@ -808,6 +867,9 @@ class WebViewJobRunner(
         }
         if (expectedTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && pageTimezone != expectedTimezone) {
             warnings.add("timezone $pageTimezone differs from the expected route timezone $expectedTimezone")
+        }
+        if (expectedLocale.isNotEmpty() && pageLocale.isNotEmpty() && !pageLocale.equals(expectedLocale, ignoreCase = true)) {
+            warnings.add("Intl locale $pageLocale differs from the expected route locale $expectedLocale")
         }
         val chromeKeys = mutableListOf<String>()
         msg.optJSONArray("chromeKeys")?.let { arr ->
@@ -1136,10 +1198,10 @@ class WebViewJobRunner(
             finished = true
             val finalState = lastState
             val memoryMb = processMemoryMb() // while the page is still loaded
-            if (reuseImpervaCookies) {
+            if (reuseImpervaCookies && proxy?.rotating != true) {
                 // Read before the cleanup wipes them.
                 ImpervaCookies.record(
-                    routeKey,
+                    impervaKey,
                     status == Protocol.STATUS_SUCCESS,
                     CookieManager.getInstance().getCookie(ImpervaCookies.URL),
                     impervaStorageToken
@@ -1189,6 +1251,9 @@ class WebViewJobRunner(
         const val ALLOWED_ORIGIN = "https://access.pokemon.com"
         private const val NO_CAPTCHA_WAIT_MS = 15_000L
         private val secureRandom = SecureRandom()
+
+        /** The route key that this process used last for each proxy address. */
+        private val userByAddress = HashMap<String, String>()
 
         private fun newBridgeName(): String {
             val bytes = ByteArray(8)

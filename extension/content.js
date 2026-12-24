@@ -80,6 +80,25 @@ function reportFallback(reason) {
   try { chrome.runtime.sendMessage({ type: 'input-fallback', reason }); } catch {}
 }
 
+let pointerLeakReported = false;
+function checkPointerLeak(ev) {
+  if (pointerLeakReported || !ev || ev.isTrusted !== true) return;
+  try {
+    if (!self.diag || !self.diag.pointerLeakSuspected(ev, window)) return;
+  } catch {
+    return;
+  }
+  pointerLeakReported = true;
+  try {
+    chrome.runtime.sendMessage({
+      type: 'input-diagnostic',
+      reason: `trusted ${ev.type} has pageX==screenX and pageY==screenY (non-fullscreen CDP input leak)`,
+    });
+  } catch {}
+}
+window.addEventListener('pointerdown', checkPointerLeak, true);
+window.addEventListener('mousedown', checkPointerLeak, true);
+
 // The control page asks for this when the login site answers 403/429/503: the text of
 // the block page says whether the WAF or the app refused, and names why.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

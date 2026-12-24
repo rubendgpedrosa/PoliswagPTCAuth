@@ -26,7 +26,26 @@
     }
   }
 
-  const api = { cookieValue, hash8 };
+  // Chrome's CDP Input.dispatchMouseEvent has historically produced events with
+  // pageX == screenX and pageY == screenY when the window is not fullscreen. At
+  // screen offset (0, 0) with no scroll that is normal, so only flag it otherwise.
+  function pointerLeakSuspected(ev, win) {
+    if (!ev || typeof ev !== 'object') return false;
+    const pageX = Number(ev.pageX);
+    const pageY = Number(ev.pageY);
+    const screenX = Number(ev.screenX);
+    const screenY = Number(ev.screenY);
+    if (![pageX, pageY, screenX, screenY].every(Number.isFinite)) return false;
+    if (pageX !== screenX || pageY !== screenY) return false;
+    const w = win || {};
+    const offset = Math.abs(Number(w.screenX) || 0) > 0.5
+      || Math.abs(Number(w.screenY) || 0) > 0.5
+      || Math.abs(Number(w.scrollX) || 0) > 0.5
+      || Math.abs(Number(w.scrollY) || 0) > 0.5;
+    return offset;
+  }
+
+  const api = { cookieValue, hash8, pointerLeakSuspected };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.diag = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

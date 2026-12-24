@@ -52,6 +52,16 @@ test('a list without a valid proxy gives no route unless it is blank or holds LO
   assert.deepStrictEqual(parseList('# a\n').proxies, []);
 });
 
+test('oneUserPerAddress keeps the first user of a host:port and reports the others', () => {
+  const text = 'a:one@h:1\nb:two@H:1\nh:1\na:one@h:1\nb:two@h:2\nhttps://b:two@h:1';
+  const list = parseList(text, { oneUserPerAddress: true });
+  assert.deepStrictEqual(list.proxies.map((p) => `${routeOf(p)} ${p.username}`),
+    ['http://h:1 a', 'http://h:1 a', 'http://h:2 b', 'https://h:1 b']);
+  assert.deepStrictEqual(list.errors.map((e) => e.split(':')[0]), ['line 2', 'line 3']);
+  assert.ok(!/one|two/.test(list.errors.join()), 'an error never shows a password');
+  assert.strictEqual(parseList(text).proxies.length, 6);
+});
+
 test('label never shows the password', () => {
   assert.strictEqual(label(parseLine('user:secret@host:8080')), 'proxy http host:8080');
   assert.strictEqual(label(null), "the browser's own connection");
@@ -77,7 +87,7 @@ test('acceptLanguage builds a coherent header and does not repeat a bare languag
 test('pacScript sends only the login hosts through the proxy', () => {
   const pac = pacScript(parseLine('https://user:secret@[::1]:443'));
   assert.ok(pac.includes('"HTTPS [::1]:443"'));
-  assert.ok(pac.includes('"access.pokemon.com"'));
+  assert.ok(pac.includes('".pokemon.com"'));
   assert.ok(!pac.includes('secret'));
   // The script works as Chrome runs it.
   const FindProxyForURL = new Function(`${pac}; return FindProxyForURL;`)();
@@ -89,14 +99,54 @@ test('pacScript sends only the login hosts through the proxy', () => {
 test('pacScript covers every login host and no similar host', () => {
   const FindProxyForURL = new Function(`${pacScript(parseLine('http://h:8080'))}; return FindProxyForURL;`)();
   const through = (host) => FindProxyForURL(`https://${host}/login`, host);
-  for (const host of ['access.pokemon.com', 'www.pokemongolive.com',
+  for (const host of ['access.pokemon.com', 'static.pokemon.com', 'www.pokemon.com', 'pokemon.com', 'www.pokemongolive.com',
     'hcaptcha.com', 'api.hcaptcha.com', 'newassets.hcaptcha.com', 'a.b.hcaptcha.com']) {
     assert.strictEqual(through(host), 'PROXY h:8080', host);
   }
-  for (const host of ['evilhcaptcha.com', 'hcaptcha.com.evil.test', 'www.pokemon.com',
+  for (const host of ['evilhcaptcha.com', 'hcaptcha.com.evil.test', 'evilpokemon.com', 'pokemon.com.evil.test',
     'pokemongolive.com', 'example.com']) {
     assert.strictEqual(through(host), 'DIRECT', host);
   }
+});
+
+test('pacScript optionally routes the geo-IP lookup hosts through the same proxy', () => {
+  const proxy = parseLine('http://user:secret@host:8080');
+  const pac = pacScript(proxy, { geoLookup: true });
+  assert.ok(pac.includes('".pokemon.com"'));
+  assert.ok(pac.includes('"ipwho.is"'));
+  assert.ok(pac.includes('"ipinfo.io"'));
+  assert.ok(!pac.includes('secret'));
+  const FindProxyForURL = new Function(`${pac}; return FindProxyForURL;`)();
+  assert.strictEqual(FindProxyForURL('https://ipwho.is/', 'ipwho.is'), 'PROXY host:8080');
+  assert.strictEqual(FindProxyForURL('https://ipinfo.io/json', 'ipinfo.io'), 'PROXY host:8080');
+  assert.strictEqual(FindProxyForURL('https://example.com/', 'example.com'), 'DIRECT');
+  const plain = new Function(`${pacScript(proxy)}; return FindProxyForURL;`)();
+  assert.strictEqual(plain('https://ipwho.is/', 'ipwho.is'), 'DIRECT');
+});
+
+test('parseGeoProfile reads ipwho.is and ipinfo.io shapes and rejects invalid values', () => {
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile(JSON.stringify({
+      ip: '203.0.113.10', success: true, timezone: { id: 'Europe/Lisbon' },
+    })),
+    { ip: '203.0.113.10', timezone: 'Europe/Lisbon' }
+  );
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile({ ip: '198.51.100.7', timezone: 'America/New_York' }),
+    { ip: '198.51.100.7', timezone: 'America/New_York' }
+  );
+  assert.strictEqual(proxies.parseGeoProfile({ ip: '203.0.113.10', success: false, timezone: 'UTC' }), null);
+  assert.strictEqual(proxies.parseGeoProfile({ ip: 'not-an-ip', timezone: 'UTC' }), null);
+  assert.strictEqual(proxies.parseGeoProfile({ ip: '203.0.113.10', timezone: 'Not/AZone' }), null);
+  assert.strictEqual(proxies.parseGeoProfile('not json'), null);
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile({ ip: '203.0.113.10', country_code: 'US', timezone: 'America/New_York' }),
+    { ip: '203.0.113.10', timezone: 'America/New_York', country: 'US', locale: 'en-US' }
+  );
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile({ ip: '198.51.100.7', country: 'BR', timezone: 'America/Sao_Paulo' }),
+    { ip: '198.51.100.7', timezone: 'America/Sao_Paulo', country: 'BR', locale: 'pt-BR' }
+  );
 });
 
 test('routeKey keeps two exits on one host:port apart; routeOf carries no credentials', () => {
@@ -117,9 +167,20 @@ test('routeKey keeps two exits on one host:port apart; routeOf carries no creden
   }
 });
 
+test('stateKey changes with explicit TZ/LANG hints but not with lookup-derived values', () => {
+  const a = parseLine('user:pass@h:8080 TZ=Europe/London LANG=en-GB');
+  const b = parseLine('user:pass@h:8080 TZ=Europe/Lisbon LANG=en-GB');
+  const c = parseLine('user:pass@h:8080 TZ=Europe/London LANG=en-GB');
+  const derived = { ...a, timezone: 'America/New_York', locale: 'en-US' };
+  assert.strictEqual(proxies.stateKey(a), proxies.stateKey(c));
+  assert.notStrictEqual(proxies.stateKey(a), proxies.stateKey(b));
+  assert.strictEqual(proxies.stateKey(a), proxies.stateKey(derived));
+  assert.strictEqual(proxies.stateKey(null), 'direct');
+});
+
 test('the same host list feeds the PAC script and the listener filters', () => {
   assert.deepStrictEqual(loginHostPatterns(), [
-    'https://access.pokemon.com/*', 'https://www.pokemongolive.com/*', 'https://*.hcaptcha.com/*',
+    'https://*.pokemon.com/*', 'https://www.pokemongolive.com/*', 'https://*.hcaptcha.com/*',
   ]);
 });
 
@@ -133,7 +194,7 @@ test('manifest host permissions cover every login host', () => {
     const domain = allowed.slice(2);
     return host === domain || host.endsWith(`.${domain}`);
   });
-  for (const host of ['access.pokemon.com', 'www.pokemongolive.com', 'hcaptcha.com', 'api.hcaptcha.com']) {
+  for (const host of ['access.pokemon.com', 'static.pokemon.com', 'www.pokemon.com', 'pokemon.com', 'www.pokemongolive.com', 'hcaptcha.com', 'api.hcaptcha.com']) {
     assert.ok(coversHost(host), `manifest.json must allow ${host}`);
   }
 });

@@ -69,7 +69,13 @@ object Proxies {
                 return@forEachIndexed
             }
             try {
-                proxies.add(parseLine(line))
+                val proxy = parseLine(line)
+                // WebView keeps the first user of a host:port and sends it for all others too,
+                // so a second user there would leave through the first user's exit.
+                require(proxies.none { it.rule == proxy.rule && routeKey(it) != routeKey(proxy) }) {
+                    "this host:port is already on the list with a different user or password; only the first is used"
+                }
+                proxies.add(proxy)
             } catch (e: IllegalArgumentException) {
                 errors.add("line ${index + 1}: ${e.message}")
             }
@@ -153,7 +159,7 @@ object Proxies {
         require(!(scheme == "socks5" && username.isNotEmpty())) {
             "socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5"
         }
-        return ProxyEntry(scheme, host, port, username, password, rotating, timezone, locale)
+        return ProxyEntry(scheme, host.lowercase(), port, username, password, rotating, timezone, locale)
     }
 
     const val DIRECT = "direct"
@@ -203,5 +209,16 @@ object Proxies {
         } else {
             // The lengths keep the key unambiguous when a credential holds the separator.
             "${proxy.rule}|${proxy.username.length}:${proxy.username}|${proxy.password.length}:${proxy.password}"
+        }
+
+    /**
+     * The key for per-exit bot-check state also includes the explicit TZ=/LANG= hints:
+     * changing a hint changes the page environment that earned the cookies.
+     */
+    fun stateKey(proxy: ProxyEntry?): String =
+        if (proxy == null) {
+            DIRECT
+        } else {
+            "${routeKey(proxy)}|${proxy.timezone.length}:${proxy.timezone}|${proxy.locale.length}:${proxy.locale}"
         }
 }

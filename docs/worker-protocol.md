@@ -79,7 +79,8 @@ the helper never sends it. The helper never sends a list without a usable line, 
 keeps the last good list. Thus it never sends an empty list. To use the worker's own
 connection, write a `LOCAL` line. If there was never a good list, the helper answers
 each login with `ERROR`. A worker that gets a list with no valid proxy and no `LOCAL`
-line must refuse the login, and must not use its own connection. The list can hold
+line must refuse the login, and must not use its own connection. If a worker cannot keep
+two users of one `host:port` apart, it must use only the first one. The list can hold
 proxy passwords: it goes only to workers that gave the token.
 Optional trailing hints `TZ=<IANA timezone>` and `LANG=<locale>` may follow a proxy
 line; the extension uses them for CDP timezone/locale/Accept-Language emulation.

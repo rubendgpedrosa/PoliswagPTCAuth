@@ -86,6 +86,14 @@ class ProxiesTest {
     }
 
     @Test
+    fun keepsTheFirstUserOfAnAddressAndReportsTheOthers() {
+        val r = Proxies.parseList("a:one@h:1\nb:two@H:1\nh:1\na:one@h:1\nb:two@h:2\n")
+        assertEquals(listOf("http://h:1 a", "http://h:1 a", "http://h:2 b"), r.proxies.map { "${it.rule} ${it.username}" })
+        assertEquals(listOf("line 2", "line 3"), r.errors.map { it.substringBefore(":") })
+        assertFalse(r.errors.any { it.contains("one") || it.contains("two") })
+    }
+
+    @Test
     fun routeKeyTellsProxiesWithDifferentCredentialsApart() {
         val a = Proxies.parseLine("user-a:pass-a@host:8080")
         val b = Proxies.parseLine("user-b:pass-a@host:8080")
@@ -116,6 +124,16 @@ class ProxiesTest {
         val bad = Proxies.parseList("user:secret@host:8080 LANG=en_US")
         assertEquals(1, bad.errors.size)
         assertFalse(bad.errors.any { it.contains("secret") })
+    }
+
+    @Test
+    fun stateKeyChangesWithExplicitHints() {
+        val a = Proxies.parseLine("user:pass@host:8080 TZ=Europe/London LANG=en-GB")
+        val b = Proxies.parseLine("user:pass@host:8080 TZ=Europe/Lisbon LANG=en-GB")
+        val c = Proxies.parseLine("user:pass@host:8080 TZ=Europe/London LANG=en-GB")
+        assertEquals(Proxies.stateKey(a), Proxies.stateKey(c))
+        assertFalse(Proxies.stateKey(a) == Proxies.stateKey(b))
+        assertEquals(Proxies.DIRECT, Proxies.stateKey(null))
     }
 
     @Test

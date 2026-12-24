@@ -57,6 +57,37 @@ WANT_REQ = {
 
 SECRET_KEYS = re.compile(r"(password|passwd|login_code|code|token|session|incap_ses|visid_incap)", re.I)
 CODE_RE = re.compile(r"code=([^&\"'\\s<,]+)")
+EDET_RE = re.compile(r"(?:[?&]|\b)edet=(\d+)", re.I)
+IMPERVA_EDET = {
+    "3": "error processing the request",
+    "4": "the request could not be fully read",
+    "5": "error processing the server response",
+    "8": "the proxy failed to connect (TCP reset)",
+    "12": "captcha",
+    "14": "blocked by the security service",
+    "15": "general bot protection",
+    "16": "IP permanently blocked",
+    "17": "IP rate-limited",
+    "20": "the proxy failed to connect (TCP timeout)",
+    "26": "the proxy failed to connect (SSL failed)",
+    "35": "the origin certificate is not valid",
+    "36": "the site needs IPv6",
+    "43": "too many simultaneous connections",
+}
+
+
+def imperva_edet(url, headers, body):
+    """Return the Imperva edet code from URL, headers or page body, if present."""
+    for source in [url or "", body or ""]:
+        match = EDET_RE.search(source)
+        if match:
+            return match.group(1)
+    for h in headers or []:
+        value = h.get("value") or ""
+        match = EDET_RE.search(value)
+        if match:
+            return match.group(1)
+    return ""
 
 
 def redact_url(url):
@@ -165,6 +196,10 @@ def main(path):
 
         bodies = res.get("content", {}).get("text") or ""
         print(f"  response body bytes: {len(bodies)}")
+        edet = imperva_edet(req.get("url", ""), res.get("headers"), bodies)
+        if edet:
+            meaning = IMPERVA_EDET.get(edet, "unknown Imperva error")
+            print(f"  imperva edet: {edet} ({meaning})")
         snippet = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", bodies))[:240].strip()
         if snippet:
             print(f"  body text: {snippet}")
