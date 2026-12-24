@@ -60,58 +60,6 @@
     } catch {}
   }
 
-  function collectWorkerFingerprint() {
-    return new Promise((resolve) => {
-      if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
-        resolve(null);
-        return;
-      }
-      let settled = false;
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
-      try {
-        const source = `self.onmessage = function () {
-          try {
-            var tz = '', loc = '';
-            try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
-            self.postMessage({
-              ua: navigator.userAgent || '',
-              platform: navigator.platform || '',
-              language: navigator.language || '',
-              languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
-              hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
-              timezone: tz,
-              locale: loc
-            });
-          } catch (e) { self.postMessage(null); }
-        };`;
-        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-        const worker = new Worker(url);
-        const cleanup = () => {
-          try { worker.terminate(); } catch {}
-          try { URL.revokeObjectURL(url); } catch {}
-        };
-        const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
-        worker.onmessage = (ev) => {
-          clearTimeout(timer);
-          cleanup();
-          finish(ev && ev.data ? ev.data : null);
-        };
-        worker.onerror = () => {
-          clearTimeout(timer);
-          cleanup();
-          finish(null);
-        };
-        worker.postMessage('probe');
-      } catch {
-        finish(null);
-      }
-    });
-  }
-
   // -- Native input over WebMessage -------------------------------------------------
   // No JavaScriptInterface is exposed (it would be visible to the page and to every
   // cross-origin iframe). Requests and replies travel over the origin-scoped bridge.
@@ -235,7 +183,6 @@
     const send = async (high) => {
       const fullBrands = high && Array.isArray(high.fullVersionList)
         ? high.fullVersionList.map((b) => b.brand).filter(Boolean) : [];
-      const worker = await collectWorkerFingerprint();
       postToHost({
         type: 'fingerprint',
         ua: navigator.userAgent,
@@ -282,7 +229,6 @@
         screenY: typeof window.screenY === 'number' ? window.screenY : null,
         visibility: document.visibilityState || '',
         focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
-        worker,
       });
     };
     if (uaData && typeof uaData.getHighEntropyValues === 'function') {

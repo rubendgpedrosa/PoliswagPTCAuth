@@ -131,17 +131,7 @@ class WebViewJobRunner(
     }
 
     fun start() {
-        val p = proxy
-        if (p == null || p.rotating) {
-            mainHandler.post { startOnMain(null) }
-        } else {
-            Thread {
-                val profile = ProxyProfileLookup.fetch(p)
-                mainHandler.post {
-                    if (!finished) startOnMain(profile)
-                }
-            }.start()
-        }
+        mainHandler.post { startOnMain() }
     }
 
     fun cancel() {
@@ -153,7 +143,7 @@ class WebViewJobRunner(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun startOnMain(profile: ProxyProfile?) {
+    private fun startOnMain() {
         if (finished) return
         // The page script reports back through a web message listener. Without it the
         // job could never finish, so fail now instead of hanging until the timeout.
@@ -168,28 +158,15 @@ class WebViewJobRunner(
             return
         }
 
-        if (proxy != null) {
-            if (proxy.rotating) {
-                onLog("job ${Protocol.shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only")
-            } else if (profile != null) {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit ${profile.exitIp} (${profile.timezone})")
-            } else if (proxy.timezone.isNotBlank()) {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; using timezone ${proxy.timezone}")
-            } else {
-                onLog("job ${Protocol.shortId(job.id)} — proxy exit check failed; timezone/WebRTC alignment skipped")
-            }
-        }
         val proxyConfigJson = proxy?.let { p ->
-            val timezone = p.timezone.ifEmpty { profile?.timezone.orEmpty() }
-            val locale = p.locale.ifEmpty { profile?.locale.orEmpty() }
-            val exitIp = profile?.exitIp.orEmpty()
-            if (timezone.isEmpty() && exitIp.isEmpty() && locale.isEmpty()) {
+            val timezone = p.timezone
+            val locale = p.locale
+            if (timezone.isEmpty() && locale.isEmpty()) {
                 null
             } else {
                 try {
                     JSONObject()
                         .put("timezone", timezone)
-                        .put("exitIp", exitIp)
                         .put("locale", locale)
                         .toString()
                 } catch (_: Exception) {
@@ -197,8 +174,8 @@ class WebViewJobRunner(
                 }
             }
         }
-        expectedTimezone = proxy?.timezone.orEmpty().ifEmpty { profile?.timezone.orEmpty() }
-        expectedLocale = proxy?.locale.orEmpty().ifEmpty { profile?.locale.orEmpty() }
+        expectedTimezone = proxy?.timezone.orEmpty()
+        expectedLocale = proxy?.locale.orEmpty()
         val reuseState = reuseImpervaCookies && proxy?.rotating != true
         val impervaState = if (reuseState) {
             ImpervaCookies.takeState(impervaKey)

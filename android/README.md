@@ -170,8 +170,7 @@ user-session-{session}:pass@host:port
 - `LOCAL` is the phone's own connection. It takes its turn with the proxies.
 - `ROTATING` before a proxy tells the app that the proxy changes its IP address
   automatically. Use it for a provider that gives one address for many IP
-  addresses. A rotating proxy does not rest after a failure, and the app skips the
-  exit-IP lookup/timezone/WebRTC rewrite for it (the relay-only WebRTC guard stays).
+  addresses. A rotating proxy does not rest after a failure.
 - A proxy whose username or password contains `{session}` is resolved per worker
   and route to a stable token, for providers whose sticky-session syntax uses the
   username or password (for example `user-session-{session}:pass@host:port` or
@@ -184,17 +183,14 @@ user-session-{session}:pass@host:port
 - If you change the user of an address, open the Android settings of the app and tap
   **Force stop**. Then start the app again. The **Stop** button of the app is not
   sufficient, because Android keeps the old user until the app process ends.
-- When a proxy is used, the app asks a public geo-IP service (`ipwho.is`, fallback
-  `ipinfo.io`) through that proxy for its exit IP and timezone (or uses the optional
-  `TZ=Europe/Lisbon` annotation and a default locale from the exit country when known,
-  or the optional `LANG=` annotation). Before the page loads it aligns
-  `Intl`/`Date` timezone and rewrites WebRTC ICE/SDP candidates to that exit IP.
-  The event log shows the exit IP/timezone it saw, or that the lookup failed; if no
-  exit IP was found, the relay-only WebRTC guard stays in place. Rotating proxies
-  that change IP between connections can still mismatch the lookup vs the page
-  request, so use sticky sessions or same-timezone exits when possible. Locale and
-  `Accept-Language` come from the `LANG=` hint or the exit country's default locale;
-  a device VPN gives full alignment.
+- The app does not look up the IP address or the timezone of the proxy.
+- To give the login page the timezone of the proxy, add `TZ=` to the line. Example:
+  `host:port TZ=Europe/Lisbon`. Without it, the page uses the timezone of the phone.
+- `LANG=` sets the page language (`navigator.language`/`navigator.languages`) and the
+  `Accept-Language` header. Without it, the page uses the phone language.
+- The app blocks direct WebRTC connections in the PTC login page, so that page cannot
+  see your real IP address. The block does not cover a captcha frame that another site
+  loads.
 - If the helper has a proxy list (`PROXIES_FILE`), the helper sends it to the app.
   The app then uses that list in place of the **Proxies** box. The event log shows
   each new list.

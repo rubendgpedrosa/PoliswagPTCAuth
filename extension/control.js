@@ -1226,12 +1226,10 @@ function outcomeCategory(result) {
 }
 
 // Chrome: point the browser's proxy setting for the login hosts at the route.
-// The geo-IP lookup hosts ride the same PAC while a proxied login runs, so the
-// control tab can learn the exit timezone/IP without a second proxy setting.
 async function applyChromeProxy(route) {
   if (route) {
     await chrome.proxy.settings.set({
-      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route, { geoLookup: true }) } },
+      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route) } },
       scope: 'regular',
     });
   } else {
@@ -1244,36 +1242,11 @@ async function applyChromeProxy(route) {
   chromeRoute = route;
 }
 
-const GEO_ENDPOINTS = ['https://ipwho.is/', 'https://ipinfo.io/json'];
-const GEO_CACHE_MS = 10 * 60_000;
-const geoCache = new Map(); // route key -> { profile, at }
-
-async function resolveRouteProfile(route) {
-  if (!route || route.rotating || PER_TAB_PROXY) return null;
-  const key = proxies.routeKey(route);
-  const now = Date.now();
-  const cached = geoCache.get(key);
-  if (cached && now - cached.at < GEO_CACHE_MS) return cached.profile;
-  for (const url of GEO_ENDPOINTS) {
-    try {
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) continue;
-      const profile = proxies.parseGeoProfile(await res.text());
-      if (profile) {
-        geoCache.set(key, { profile, at: now });
-        return profile;
-      }
-    } catch {}
-  }
-  return null;
-}
-
 function setProxyList(text) {
   // The helper sends the list again on each connect: keep the rotation if it is the same.
   if (text === proxyListText) return;
   proxyListText = text;
   proxyList = proxies.parseList(text, { oneUserPerAddress: true });
-  geoCache.clear();
   proxyIndex = 0;
   if (warmPlanner) warmPlanner.clear();
   if (warming) cancelWarming('proxy list changed');
@@ -1396,18 +1369,6 @@ async function maybeWarmNextRoute() {
       await enableWebRtcGuard();
       if (w.cancelled) return;
     }
-    if (usingProxies() && w.route && !w.route.rotating && !PER_TAB_PROXY) {
-      try {
-        const profile = await resolveRouteProfile(w.route);
-        if (profile) {
-          const next = { ...w.route };
-          if (!next.timezone) next.timezone = profile.timezone;
-          if (!next.locale && profile.locale) next.locale = profile.locale;
-          w.route = next;
-        }
-      } catch {}
-      if (w.cancelled) return;
-    }
     await applyRouteEmulation(tab.id, w.route, 'warm', null);
     if (w.cancelled) return;
     await chrome.tabs.update(tab.id, { url: IMPERVA_URL });
@@ -1473,8 +1434,6 @@ if (PER_TAB_PROXY) {
 }
 const proxyUsers = new Map(); // proxy address -> the route key that this page used last for it
 const proxyAuthAnswered = new Set(); // request IDs of this login that got the proxy's password
-const proxyAuthUrls = proxies.loginHostPatterns()
-  .concat(proxies.GEO_LOOKUP_HOSTS.map((host) => `https://${host}/*`));
 if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
   // The browser asks for the proxy's password here. Chrome's PAC script cannot carry it,
   // and Firefox does not send proxyAuthorizationHeader to an http:// proxy.
@@ -1491,7 +1450,7 @@ if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
       } else {
         callback({});
       }
-    }, { urls: proxyAuthUrls }, ['asyncBlocking']);
+    }, { urls: proxies.loginHostPatterns() }, ['asyncBlocking']);
   } catch (err) {
     // Firefox before 126 refuses this listener; an exception here would stop the whole page.
     log(`proxies with a password do not work in this browser version: ${err && err.message ? err.message : err}`);
@@ -1802,7 +1761,7 @@ async function startJob(job) {
     render();
     return;
   }
-  let route = choice.route;
+  const route = choice.route;
 
   const profilePlan = profileMode.plan({
     persistentProfile: settings.persistentProfile,
@@ -1866,37 +1825,6 @@ async function startJob(job) {
     // Never fall back to the own connection without saying so: fail the login.
     finishJob(tab.id, { status: 'ERROR', reason: `could not set the proxy: ${err && err.message ? err.message : err}` });
     return;
-  }
-
-  if (route && !PER_TAB_PROXY) {
-    if (route.rotating) {
-      log(`job ${shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only`);
-    } else {
-      try {
-        const profile = await resolveRouteProfile(route);
-        if (profile) {
-          const localeNote = profile.locale ? `, ${profile.locale}` : '';
-          log(`job ${shortId(job.id)} — proxy exit ${profile.ip} (${profile.timezone}${localeNote})`);
-          let changed = false;
-          if (!route.timezone) {
-            route = { ...route, timezone: profile.timezone };
-            changed = true;
-          }
-          if (!route.locale && profile.locale) {
-            route = { ...route, locale: profile.locale };
-            changed = true;
-          }
-          if (changed) {
-            const activeJob = tabJobs.get(tab.id);
-            if (activeJob) activeJob.route = route;
-          }
-        } else {
-          log(`job ${shortId(job.id)} — proxy exit lookup failed${route.timezone ? `; using timezone ${route.timezone}` : ''}`);
-        }
-      } catch (err) {
-        log(`job ${shortId(job.id)} — proxy exit lookup failed: ${err && err.message ? err.message : err}`);
-      }
-    }
   }
 
   if (route) await enableWebRtcGuard();

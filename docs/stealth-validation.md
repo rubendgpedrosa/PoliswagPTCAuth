@@ -22,8 +22,9 @@ Run this in `extension/`; the other suites are `./gradlew testDebugUnitTest` in
 
 ## Live PTC checks
 
-1. **Proxy geo / locale / timezone**: open `tools/leak_check.html` in the login
-   browser profile and in a private window, while the proxy route is active. Compare
+1. **Proxy hints**: add `TZ=`/`LANG=` to the proxy line and open
+   `tools/leak_check.html` in the login browser profile and in a private window,
+   while the proxy route is active. Compare
    the echo IP, timezone, locale, page vs worker values, WebGL/WebGL2, fonts, audio,
    media devices, permissions, extension-surface references, and WebRTC candidates.
 2. **Manual vs automated login**: run one manual login and one automatic login on the

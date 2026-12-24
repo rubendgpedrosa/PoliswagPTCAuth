@@ -369,7 +369,6 @@ async function collectFingerprint() {
       timezone = intl.timeZone || '';
       locale = intl.locale || '';
     } catch {}
-    const worker = await collectWorkerFingerprint();
     const snapshot = {
       ua: navigator.userAgent,
       brands,
@@ -407,65 +406,9 @@ async function collectFingerprint() {
       visibility: document.visibilityState || '',
       focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
       webgl,
-      worker,
     };
     chrome.runtime.sendMessage({ type: 'fingerprint', snapshot });
   } catch {}
-}
-
-// Runs the same navigator/Intl reads in a Web Worker. Some CDP overrides (notably
-// locale) and page-script spoofs do not reach workers, so a mismatch is a strong
-// automation signal. Returns null when workers are blocked or unavailable.
-function collectWorkerFingerprint() {
-  return new Promise((resolve) => {
-    if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
-      resolve(null);
-      return;
-    }
-    let settled = false;
-    const finish = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    try {
-      const source = `self.onmessage = function () {
-        try {
-          var tz = '', loc = '';
-          try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
-          self.postMessage({
-            ua: navigator.userAgent || '',
-            platform: navigator.platform || '',
-            language: navigator.language || '',
-            languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
-            hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
-            timezone: tz,
-            locale: loc
-          });
-        } catch (e) { self.postMessage(null); }
-      };`;
-      const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-      const worker = new Worker(url);
-      const cleanup = () => {
-        try { worker.terminate(); } catch {}
-        try { URL.revokeObjectURL(url); } catch {}
-      };
-      const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
-      worker.onmessage = (ev) => {
-        clearTimeout(timer);
-        cleanup();
-        finish(ev && ev.data ? ev.data : null);
-      };
-      worker.onerror = () => {
-        clearTimeout(timer);
-        cleanup();
-        finish(null);
-      };
-      worker.postMessage('probe');
-    } catch {
-      finish(null);
-    }
-  });
 }
 
 // Fails the job when the page stays unrecognized: a block page with new wording
