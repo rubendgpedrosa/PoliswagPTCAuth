@@ -382,10 +382,23 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		wc.client = client
 	}
 
+	// Other goroutines can send as soon as the worker is in the map. Hold its write lock
+	// until it has the proxy list, or a job can arrive first, or a newer list be replaced.
+	wc.mu.Lock()
 	a.mu.Lock()
 	old := a.workers[workerID]
 	a.workers[workerID] = wc
 	a.mu.Unlock()
+	// Tell the worker which versions exist, so it can say when it is out of date.
+	// Nothing to tell until the first check has answered; BroadcastInfo follows up.
+	if info := a.infoMessage(); info.LatestVersion != "" {
+		_ = wc.write(info)
+	}
+	// Before any job, so the first login already uses the helper's proxies.
+	if msg := a.proxiesFor(); msg != nil {
+		_ = wc.write(msg)
+	}
+	wc.mu.Unlock()
 
 	if old != nil {
 		a.logger.Printf("[ws] worker %s reconnected, replacing its old connection", workerID)
@@ -414,15 +427,6 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// Tell the worker which versions exist, so it can say when it is out of date.
-	// Nothing to tell until the first check has answered; BroadcastInfo follows up.
-	if info := a.infoMessage(); info.LatestVersion != "" {
-		_ = wc.send(info)
-	}
-	// Before any job, so the first login already uses the helper's proxies.
-	if msg := a.proxiesFor(); msg != nil {
-		_ = wc.send(msg)
-	}
 	a.dispatch()
 
 	for {
@@ -579,6 +583,10 @@ func (a *App) dispatch() {
 			wc.close(websocket.CloseGoingAway, "send failed")
 			a.release(job.ID)
 			a.queue.Settle(job.ID, AuthResult{Status: "ERROR", Category: "dispatch_failed"})
+		} else if !a.queue.Has(job.ID) {
+			// The job ended before the send, so its cancel can have reached the worker
+			// first, and the worker ignores a cancel for a job it does not know.
+			_ = wc.send(map[string]string{"type": "cancel", "id": job.ID, "status": "CANCELLED"})
 		}
 	}
 }
@@ -663,6 +671,11 @@ func (a *App) workerCount() int {
 func (w *workerConn) send(v any) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	return w.write(v)
+}
+
+// write is send for a caller that already holds w.mu.
+func (w *workerConn) write(v any) error {
 	_ = w.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	return w.conn.WriteJSON(v)
 }
