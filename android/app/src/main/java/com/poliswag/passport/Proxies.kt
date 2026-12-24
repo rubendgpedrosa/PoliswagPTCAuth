@@ -210,4 +210,15 @@ object Proxies {
             // The lengths keep the key unambiguous when a credential holds the separator.
             "${proxy.rule}|${proxy.username.length}:${proxy.username}|${proxy.password.length}:${proxy.password}"
         }
+
+    /**
+     * The key for per-exit bot-check state also includes the explicit TZ=/LANG= hints:
+     * changing a hint changes the page environment that earned the cookies.
+     */
+    fun stateKey(proxy: ProxyEntry?): String =
+        if (proxy == null) {
+            DIRECT
+        } else {
+            "${routeKey(proxy)}|${proxy.timezone.length}:${proxy.timezone}|${proxy.locale.length}:${proxy.locale}"
+        }
 }

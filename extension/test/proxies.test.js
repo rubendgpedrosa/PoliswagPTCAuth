@@ -109,6 +109,46 @@ test('pacScript covers every login host and no similar host', () => {
   }
 });
 
+test('pacScript optionally routes the geo-IP lookup hosts through the same proxy', () => {
+  const proxy = parseLine('http://user:secret@host:8080');
+  const pac = pacScript(proxy, { geoLookup: true });
+  assert.ok(pac.includes('".pokemon.com"'));
+  assert.ok(pac.includes('"ipwho.is"'));
+  assert.ok(pac.includes('"ipinfo.io"'));
+  assert.ok(!pac.includes('secret'));
+  const FindProxyForURL = new Function(`${pac}; return FindProxyForURL;`)();
+  assert.strictEqual(FindProxyForURL('https://ipwho.is/', 'ipwho.is'), 'PROXY host:8080');
+  assert.strictEqual(FindProxyForURL('https://ipinfo.io/json', 'ipinfo.io'), 'PROXY host:8080');
+  assert.strictEqual(FindProxyForURL('https://example.com/', 'example.com'), 'DIRECT');
+  const plain = new Function(`${pacScript(proxy)}; return FindProxyForURL;`)();
+  assert.strictEqual(plain('https://ipwho.is/', 'ipwho.is'), 'DIRECT');
+});
+
+test('parseGeoProfile reads ipwho.is and ipinfo.io shapes and rejects invalid values', () => {
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile(JSON.stringify({
+      ip: '203.0.113.10', success: true, timezone: { id: 'Europe/Lisbon' },
+    })),
+    { ip: '203.0.113.10', timezone: 'Europe/Lisbon' }
+  );
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile({ ip: '198.51.100.7', timezone: 'America/New_York' }),
+    { ip: '198.51.100.7', timezone: 'America/New_York' }
+  );
+  assert.strictEqual(proxies.parseGeoProfile({ ip: '203.0.113.10', success: false, timezone: 'UTC' }), null);
+  assert.strictEqual(proxies.parseGeoProfile({ ip: 'not-an-ip', timezone: 'UTC' }), null);
+  assert.strictEqual(proxies.parseGeoProfile({ ip: '203.0.113.10', timezone: 'Not/AZone' }), null);
+  assert.strictEqual(proxies.parseGeoProfile('not json'), null);
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile({ ip: '203.0.113.10', country_code: 'US', timezone: 'America/New_York' }),
+    { ip: '203.0.113.10', timezone: 'America/New_York', country: 'US', locale: 'en-US' }
+  );
+  assert.deepStrictEqual(
+    proxies.parseGeoProfile({ ip: '198.51.100.7', country: 'BR', timezone: 'America/Sao_Paulo' }),
+    { ip: '198.51.100.7', timezone: 'America/Sao_Paulo', country: 'BR', locale: 'pt-BR' }
+  );
+});
+
 test('routeKey keeps two exits on one host:port apart; routeOf carries no credentials', () => {
   const a = parseLine('user:one@h:8080');
   const b = parseLine('user:two@h:8080');
@@ -125,6 +165,17 @@ test('routeKey keeps two exits on one host:port apart; routeOf carries no creden
     assert.ok(!shown.includes('one'), shown);
     assert.ok(!shown.includes('user'), shown);
   }
+});
+
+test('stateKey changes with explicit TZ/LANG hints but not with lookup-derived values', () => {
+  const a = parseLine('user:pass@h:8080 TZ=Europe/London LANG=en-GB');
+  const b = parseLine('user:pass@h:8080 TZ=Europe/Lisbon LANG=en-GB');
+  const c = parseLine('user:pass@h:8080 TZ=Europe/London LANG=en-GB');
+  const derived = { ...a, timezone: 'America/New_York', locale: 'en-US' };
+  assert.strictEqual(proxies.stateKey(a), proxies.stateKey(c));
+  assert.notStrictEqual(proxies.stateKey(a), proxies.stateKey(b));
+  assert.strictEqual(proxies.stateKey(a), proxies.stateKey(derived));
+  assert.strictEqual(proxies.stateKey(null), 'direct');
 });
 
 test('the same host list feeds the PAC script and the listener filters', () => {

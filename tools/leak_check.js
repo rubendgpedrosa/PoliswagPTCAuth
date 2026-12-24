@@ -46,6 +46,10 @@ async function collectEnvironment() {
     locale = intl.locale || '';
   } catch {}
   const worker = await collectWorkerEnvironment();
+  const audio = await collectAudioFingerprint();
+  const mediaDevices = await collectMediaDevices();
+  const permissions = await collectPermissions();
+  const storageEstimate = await collectStorageEstimate();
   return {
     ua: navigator.userAgent,
     brands: uaData && Array.isArray(uaData.brands) ? uaData.brands.map((b) => b.brand) : [],
@@ -81,6 +85,13 @@ async function collectEnvironment() {
     deviceMemory: typeof navigator.deviceMemory === 'number' ? navigator.deviceMemory : null,
     plugins: navigator.plugins ? navigator.plugins.length : 0,
     webgl,
+    webgl2: collectWebgl2(),
+    fonts: detectFonts(),
+    audio,
+    mediaDevices,
+    permissions,
+    storageEstimate,
+    extensionSurface: collectExtensionSurface(),
     visibility: document.visibilityState || '',
     focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
     worker,
@@ -139,6 +150,136 @@ function collectWorkerEnvironment() {
       finish(null);
     }
   });
+}
+
+function collectWebgl2() {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) return null;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return {
+      vendor: ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR),
+      renderer: ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function detectFonts() {
+  try {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return [];
+    const probe = 'mmmmmmmmmmlli';
+    const fallback = 'monospace';
+    ctx.font = `72px ${fallback}`;
+    const base = ctx.measureText(probe).width;
+    const candidates = [
+      'Arial', 'Arial Black', 'Calibri', 'Cambria', 'Comic Sans MS', 'Courier New', 'DejaVu Sans',
+      'Georgia', 'Helvetica', 'Impact', 'Liberation Sans', 'Noto Sans', 'Roboto', 'Segoe UI',
+      'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Ubuntu', 'Verdana',
+    ];
+    const found = [];
+    for (const name of candidates) {
+      ctx.font = `72px "${name}", ${fallback}`;
+      if (Math.abs(ctx.measureText(probe).width - base) > 0.5) found.push(name);
+    }
+    return found;
+  } catch {
+    return [];
+  }
+}
+
+function collectAudioFingerprint() {
+  return new Promise((resolve) => {
+    try {
+      const OAC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
+      if (!OAC) {
+        resolve(null);
+        return;
+      }
+      const ctx = new OAC(1, 44100, 44100);
+      const osc = ctx.createOscillator();
+      const comp = ctx.createDynamicsCompressor();
+      osc.type = 'triangle';
+      osc.frequency.value = 10000;
+      comp.threshold.value = -50;
+      comp.knee.value = 40;
+      comp.ratio.value = 12;
+      comp.attack.value = 0;
+      comp.release.value = 0.25;
+      osc.connect(comp);
+      comp.connect(ctx.destination);
+      osc.start(0);
+      ctx.oncomplete = (ev) => {
+        try {
+          const data = ev.renderedBuffer.getChannelData(0);
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 100) sum += Math.abs(data[i]);
+          resolve(Number(sum.toFixed(4)));
+        } catch {
+          resolve(null);
+        }
+      };
+      ctx.startRendering();
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function collectMediaDevices() {
+  try {
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.enumerateDevices !== 'function') return null;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const counts = { audioinput: 0, audiooutput: 0, videoinput: 0 };
+    let labelled = 0;
+    for (const d of devices) {
+      if (Object.prototype.hasOwnProperty.call(counts, d.kind)) counts[d.kind] += 1;
+      if (d.label) labelled += 1;
+    }
+    return { total: devices.length, labelled, ...counts };
+  } catch (err) {
+    return { error: String(err && err.message ? err.message : err) };
+  }
+}
+
+async function collectPermissions() {
+  try {
+    if (!navigator.permissions || typeof navigator.permissions.query !== 'function') return null;
+    const out = {};
+    for (const name of ['notifications', 'geolocation', 'camera', 'microphone']) {
+      try {
+        out[name] = (await navigator.permissions.query({ name })).state;
+      } catch {
+        out[name] = 'unknown';
+      }
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+async function collectStorageEstimate() {
+  try {
+    if (!navigator.storage || typeof navigator.storage.estimate !== 'function') return null;
+    const est = await navigator.storage.estimate();
+    return { usage: est.usage || 0, quota: est.quota || 0 };
+  } catch {
+    return null;
+  }
+}
+
+function collectExtensionSurface() {
+  try {
+    const html = document.documentElement ? document.documentElement.outerHTML : '';
+    return { domRefs: /(?:chrome|moz)-extension:\/\//i.test(html) };
+  } catch {
+    return { domRefs: false };
+  }
 }
 
 function candidateAddress(candidate) {
@@ -282,6 +423,9 @@ function compareEnvironment(snapshot) {
     if (typeof snapshot.screen.dpr === 'number' && snapshot.screen.dpr <= 0) {
       warnings.push('devicePixelRatio is not positive');
     }
+  }
+  if (snapshot.extensionSurface && snapshot.extensionSurface.domRefs) {
+    warnings.push('DOM references a browser-extension URL');
   }
   return warnings;
 }

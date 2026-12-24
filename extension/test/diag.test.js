@@ -42,3 +42,20 @@ test('hash8 handles non-ASCII text', async () => {
   const h = await diag.hash8('ãçê-密码');
   assert.match(h, /^[0-9a-f]{8}$/);
 });
+
+test('pointerLeakSuspected flags CDP pageX==screenX only off-origin', () => {
+  const win = { screenX: 100, screenY: 50, scrollX: 0, scrollY: 0 };
+  assert.strictEqual(diag.pointerLeakSuspected({ pageX: 120, pageY: 80, screenX: 120, screenY: 80 }, win), true);
+  assert.strictEqual(diag.pointerLeakSuspected({ pageX: 120, pageY: 80, screenX: 220, screenY: 130 }, win), false);
+  assert.strictEqual(
+    diag.pointerLeakSuspected({ pageX: 120, pageY: 80, screenX: 120, screenY: 80 },
+      { screenX: 0, screenY: 0, scrollX: 0, scrollY: 0 }),
+    false
+  );
+  assert.strictEqual(
+    diag.pointerLeakSuspected({ pageX: 120, pageY: 80, screenX: 120, screenY: 80 },
+      { screenX: 0, screenY: 0, scrollX: 0, scrollY: 300 }),
+    true
+  );
+  assert.strictEqual(diag.pointerLeakSuspected(null, win), false);
+});

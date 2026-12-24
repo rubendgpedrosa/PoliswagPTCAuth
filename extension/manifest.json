@@ -20,7 +20,7 @@
     "256": "icons/icon-256.png"
   },
   "permissions": ["tabs", "notifications", "webNavigation", "storage", "proxy", "webRequest", "webRequestAuthProvider", "browsingData", "debugger", "nativeMessaging", "cookies", "privacy"],
-  "host_permissions": ["https://*.pokemon.com/*", "https://www.pokemongolive.com/*", "https://*.hcaptcha.com/*", "https://127.0.0.1/*", "http://127.0.0.1/*"],
+  "host_permissions": ["https://*.pokemon.com/*", "https://www.pokemongolive.com/*", "https://*.hcaptcha.com/*", "https://ipwho.is/*", "https://ipinfo.io/*", "https://127.0.0.1/*", "http://127.0.0.1/*"],
   "background": {
     "service_worker": "background.js",
     "scripts": ["background.js"]

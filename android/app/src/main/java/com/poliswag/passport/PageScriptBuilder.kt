@@ -130,7 +130,7 @@ object PageScriptBuilder {
                 // servers while keeping a native-looking RTCPeerConnection constructor.
                 try {
                   var __pwOrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
-                  if (typeof __pwOrigRTC === 'function') {
+                  if (typeof __pwOrigRTC === 'function' && !(__poliswagProxyConfig && __poliswagProxyConfig.exitIp)) {
                     var __pwSafeRTC = __pwNativeLike(function RTCPeerConnection(config) {
                       var safe = {};
                       if (config && typeof config === 'object') {
@@ -536,7 +536,9 @@ object PageScriptBuilder {
                     });
                   }
                 } catch (_) {}
-                // Timezone from the proxy line's TZ= value. Runs before the page's own scripts.
+                // Timezone/WebRTC alignment with the proxy's real exit. Runs before the
+                // page's own scripts; when no exit was found the relay-only guard above
+                // stays in place instead.
                 $proxyAlign
                 try {
                   if (__pwScope.proxyAlign && __poliswagProxyConfig) {

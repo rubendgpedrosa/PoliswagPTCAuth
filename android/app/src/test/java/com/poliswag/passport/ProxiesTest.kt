@@ -127,6 +127,16 @@ class ProxiesTest {
     }
 
     @Test
+    fun stateKeyChangesWithExplicitHints() {
+        val a = Proxies.parseLine("user:pass@host:8080 TZ=Europe/London LANG=en-GB")
+        val b = Proxies.parseLine("user:pass@host:8080 TZ=Europe/Lisbon LANG=en-GB")
+        val c = Proxies.parseLine("user:pass@host:8080 TZ=Europe/London LANG=en-GB")
+        assertEquals(Proxies.stateKey(a), Proxies.stateKey(c))
+        assertFalse(Proxies.stateKey(a) == Proxies.stateKey(b))
+        assertEquals(Proxies.DIRECT, Proxies.stateKey(null))
+    }
+
+    @Test
     fun sessionPlaceholderResolvesDeterministicallyPerWorkerAndRoute() {
         val template = Proxies.parseLine("user-session-{session}:pass@host:8080 TZ=UTC")
         assertTrue(Proxies.usesSessionTemplate(template))
