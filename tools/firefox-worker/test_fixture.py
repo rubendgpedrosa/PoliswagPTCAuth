@@ -243,12 +243,21 @@ async def run_test(case):
             await asyncio.wait_for(got_result.wait(), timeout=40)
         except asyncio.TimeoutError:
             print("test timed out waiting for the worker result", flush=True)
-        proc.terminate()
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
         try:
             await asyncio.wait_for(proc.wait(), timeout=5)
-        except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
+        except (asyncio.TimeoutError, ProcessLookupError):
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            try:
+                await proc.wait()
+            except ProcessLookupError:
+                pass
         await reader_task
         http_server.shutdown()
 
