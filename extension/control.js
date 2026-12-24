@@ -1426,6 +1426,7 @@ if (PER_TAB_PROXY) {
     if (chromeRoute) chrome.proxy.settings.clear({ scope: 'regular' });
   });
 }
+const proxyUsers = new Map(); // proxy address -> the route key that this page used last for it
 const proxyAuthAnswered = new Set(); // request IDs of this login that got the proxy's password
 if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
   // The browser asks for the proxy's password here. Chrome's PAC script cannot carry it,
@@ -1434,7 +1435,8 @@ if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
     chrome.webRequest.onAuthRequired.addListener((details, callback) => {
       const route = PER_TAB_PROXY ? tabRoutes.get(details.tabId) : chromeRoute;
       if (details.isProxy && proxyAuthAnswered.has(details.requestId)) {
-        // The proxy refused this password. Firefox would ask again without end.
+        // Firefox would ask again without end.
+        log('the proxy refused its username or password');
         callback({ cancel: true });
       } else if (details.isProxy && route && route.username) {
         proxyAuthAnswered.add(details.requestId);
@@ -1801,6 +1803,13 @@ async function startJob(job) {
 
   // Apply the route chosen before the tab opened: a proxy login must never run without it.
   proxyAuthAnswered.clear();
+  if (route) {
+    const oldUser = proxyUsers.get(proxies.routeOf(route));
+    proxyUsers.set(proxies.routeOf(route), proxies.routeKey(route));
+    if (oldUser && oldUser !== proxies.routeKey(route)) {
+      log(`the user of ${proxies.label(route)} changed: restart the browser, or it can use the old user`);
+    }
+  }
   try {
     if (PER_TAB_PROXY) {
       if (route) tabRoutes.set(tab.id, route);

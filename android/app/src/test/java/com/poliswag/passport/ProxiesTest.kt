@@ -87,7 +87,7 @@ class ProxiesTest {
 
     @Test
     fun keepsTheFirstUserOfAnAddressAndReportsTheOthers() {
-        val r = Proxies.parseList("a:one@h:1\nb:two@h:1\nh:1\na:one@h:1\nb:two@h:2\n")
+        val r = Proxies.parseList("a:one@h:1\nb:two@H:1\nh:1\na:one@h:1\nb:two@h:2\n")
         assertEquals(listOf("http://h:1 a", "http://h:1 a", "http://h:2 b"), r.proxies.map { "${it.rule} ${it.username}" })
         assertEquals(listOf("line 2", "line 3"), r.errors.map { it.substringBefore(":") })
         assertFalse(r.errors.any { it.contains("one") || it.contains("two") })

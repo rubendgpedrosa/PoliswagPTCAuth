@@ -108,7 +108,7 @@
     if (scheme === 'socks5' && username) {
       throw new Error('socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5');
     }
-    const proxy = { scheme, host, port, username, password };
+    const proxy = { scheme, host: host.toLowerCase(), port, username, password };
     if (rotating) proxy.rotating = true;
     if (timezone) proxy.timezone = timezone;
     if (locale) proxy.locale = locale;

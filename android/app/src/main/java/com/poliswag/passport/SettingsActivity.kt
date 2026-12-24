@@ -399,7 +399,7 @@ class SettingsActivity : AppCompatActivity() {
         proxiesValue.text = if (list.routes.isEmpty()) {
             "No valid proxy: logins are refused"
         } else {
-            "${list.proxies.size} configured"
+            "${list.proxies.size} configured" + if (list.errors.isEmpty()) "" else ", ${list.errors.size} not used"
         }
         loginsValue.text = prefs.parallelLogins.toString()
         cooldownValue.text = if (prefs.proxyCooldownMinutes <= 0) "Off" else "${prefs.proxyCooldownMinutes} min"

@@ -440,8 +440,8 @@ Also know this:
 - A SOCKS5 proxy with a username and a password does not work. Use an HTTP proxy,
   or a SOCKS5 proxy that accepts your IP address.
 - In Firefox, a proxy with a password needs Firefox 126 or later.
-- Use each `host:port` with one user only. The browser keeps the first user of an
-  address and sends it for all other users too. Thus the extension uses only the first
+- Use each `host:port` with one user only. A browser can keep the first user of an
+  address and send it for the other users too. Thus the extension uses only the first
   line, and it writes an error in the log for each other line. If you change the user
   of an address, restart the browser.
 - In Chrome, the logins that wait for their turn count against the helper's time

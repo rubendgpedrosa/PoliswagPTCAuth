@@ -325,10 +325,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val proxyErrors = Proxies.parseList(prefs.proxies).errors
-        if (proxyErrors.isNotEmpty()) {
-            Toast.makeText(this, "Proxy ${proxyErrors.first()}", Toast.LENGTH_LONG).show()
-            return
+        val proxyList = Proxies.parseList(prefs.proxies)
+        if (proxyList.errors.isNotEmpty()) {
+            Toast.makeText(this, "Proxy ${proxyList.errors.first()}", Toast.LENGTH_LONG).show()
+            // The helper's list can hold a bad line next to good ones: start with the good ones.
+            if (proxyList.routes.isEmpty()) return
         }
 
         val startIntent = Intent(this, WorkerService::class.java).apply {

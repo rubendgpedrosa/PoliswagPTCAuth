@@ -159,7 +159,7 @@ object Proxies {
         require(!(scheme == "socks5" && username.isNotEmpty())) {
             "socks5 with a username is not supported; use an http proxy or IP-allowlisted socks5"
         }
-        return ProxyEntry(scheme, host, port, username, password, rotating, timezone, locale)
+        return ProxyEntry(scheme, host.lowercase(), port, username, password, rotating, timezone, locale)
     }
 
     const val DIRECT = "direct"

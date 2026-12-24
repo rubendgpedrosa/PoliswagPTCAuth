@@ -53,7 +53,7 @@ test('a list without a valid proxy gives no route unless it is blank or holds LO
 });
 
 test('oneUserPerAddress keeps the first user of a host:port and reports the others', () => {
-  const text = 'a:one@h:1\nb:two@h:1\nh:1\na:one@h:1\nb:two@h:2\nhttps://b:two@h:1';
+  const text = 'a:one@h:1\nb:two@H:1\nh:1\na:one@h:1\nb:two@h:2\nhttps://b:two@h:1';
   const list = parseList(text, { oneUserPerAddress: true });
   assert.deepStrictEqual(list.proxies.map((p) => `${routeOf(p)} ${p.username}`),
     ['http://h:1 a', 'http://h:1 a', 'http://h:2 b', 'https://h:1 b']);

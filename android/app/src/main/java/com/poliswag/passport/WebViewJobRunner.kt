@@ -561,6 +561,12 @@ class WebViewJobRunner(
             WebStorage.getInstance().deleteAllData()
             wv.clearCache(true)
         }
+        // WebView sends the first user of a proxy address until the process ends, if the proxy
+        // still accepts it. Measured: WebStorageCompat.deleteBrowsingData does not drop it.
+        val oldUser = proxy?.let { userByAddress.put(it.rule, routeKey) }
+        if (oldUser != null && oldUser != routeKey) {
+            onLog("the user of ${proxy?.label} changed: stop the app fully and start it again, or Android can use the old user")
+        }
         cookieManager.removeAllCookies {
             if (reuseImpervaCookies) {
                 val state = restoredImpervaState
@@ -1189,6 +1195,9 @@ class WebViewJobRunner(
         const val ALLOWED_ORIGIN = "https://access.pokemon.com"
         private const val NO_CAPTCHA_WAIT_MS = 15_000L
         private val secureRandom = SecureRandom()
+
+        /** The route key that this process used last for each proxy address. */
+        private val userByAddress = HashMap<String, String>()
 
         private fun newBridgeName(): String {
             val bytes = ByteArray(8)
