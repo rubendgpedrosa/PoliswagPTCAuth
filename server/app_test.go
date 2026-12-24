@@ -836,3 +836,43 @@ func TestRefusedAccountBecomesInvalid(t *testing.T) {
 	login("brock", "p", "banned", 418, true)
 	login("brock", "p", "good", 418, false) // known as banned: no login runs
 }
+
+// onDispatchLog runs fn at the "dispatch job" log line, the moment between the owner
+// record and the send. fn must not log: the logger is locked while it writes.
+type onDispatchLog func()
+
+func (fn onDispatchLog) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("dispatch job")) {
+		fn()
+	}
+	return len(p), nil
+}
+
+func TestCancelDuringDispatchArrivesAfterJob(t *testing.T) {
+	var app *App
+	var id string
+	app = NewApp(NewJobQueue(2*time.Second), "", NewStatsStore(""), log.New(onDispatchLog(func() {
+		// The same steps as handleLoginCode when the caller goes away.
+		app.queue.Settle(id, AuthResult{Status: "CANCELLED"})
+		app.sendCancel(id, "CANCELLED", "")
+		app.release(id)
+	}), "", 0))
+	id, _ = app.queue.Add(JobPayload{Username: "a", Password: "b", URL: testJobURL})
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+	conn := openExtension(t, ts.URL)
+	defer conn.Close()
+
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	for seenJob := false; ; {
+		var msg map[string]any
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatalf("no cancel after the job (job seen: %v): %v", seenJob, err)
+		}
+		if msg["type"] == "job" {
+			seenJob = true
+		} else if msg["type"] == "cancel" && seenJob {
+			return
+		}
+	}
+}

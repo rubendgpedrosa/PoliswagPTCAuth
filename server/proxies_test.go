@@ -170,3 +170,45 @@ func TestLoginWithoutProxiesFileWorks(t *testing.T) {
 		t.Fatalf("without PROXIES_FILE: %d %+v", res.StatusCode, body)
 	}
 }
+
+func TestProxyListArrivesBeforeTheFirstJob(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "proxies.txt")
+	if err := os.WriteFile(path, []byte("http://192.0.2.1:8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := proxiesTestApp(path)
+	app.loadProxies()
+	ts := httptest.NewServer(app.Handler())
+	defer ts.Close()
+
+	// Another login request can dispatch at any moment, also while a worker connects.
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				app.dispatch()
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+
+	for i := 0; i < 20; i++ {
+		app.queue.Add(JobPayload{Username: "a", Password: "b", URL: testJobURL})
+		conn := openExtension(t, ts.URL)
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var msg map[string]any
+		if err := conn.ReadJSON(&msg); err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		if msg["type"] != "proxies" {
+			t.Fatalf("connection %d: first message is %q, want the proxy list", i, msg["type"])
+		}
+		waitFor(t, func() bool { return app.workerCount() == 0 })
+	}
+}
