@@ -24,7 +24,7 @@ jobs:
           node-version: 24
 
       - name: Test server
-        run: go test ./...
+        run: go test -race ./...
         working-directory: server
 
       - name: Build PoliswagPTCAuth
