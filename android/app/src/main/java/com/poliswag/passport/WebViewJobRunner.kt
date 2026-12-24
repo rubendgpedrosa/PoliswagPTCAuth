@@ -105,6 +105,9 @@ class WebViewJobRunner(
     private var impervaReloadScheduled = false
     private var impervaReloaded = false
     private var expectedTimezone = ""
+
+    /** The key for the Imperva cookies of this exit; never shown (see Proxies.routeKey). */
+    private val routeKey = Proxies.routeKey(proxy)
     var lastState: String? = null
         private set
 
@@ -158,7 +161,7 @@ class WebViewJobRunner(
         val proxyConfigJson = expectedTimezone.ifEmpty { null }
             ?.let { JSONObject().put("timezone", it).toString() }
         val impervaState = if (reuseImpervaCookies) {
-            ImpervaCookies.takeState(Proxies.routeOf(proxy))
+            ImpervaCookies.takeState(routeKey)
         } else {
             ImpervaCookies.State(emptyList(), null)
         }
@@ -1136,7 +1139,7 @@ class WebViewJobRunner(
             if (reuseImpervaCookies) {
                 // Read before the cleanup wipes them.
                 ImpervaCookies.record(
-                    Proxies.routeOf(proxy),
+                    routeKey,
                     status == Protocol.STATUS_SUCCESS,
                     CookieManager.getInstance().getCookie(ImpervaCookies.URL),
                     impervaStorageToken

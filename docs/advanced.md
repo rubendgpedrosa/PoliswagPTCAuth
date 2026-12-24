@@ -98,8 +98,9 @@ rests.
 
 ## Proxies: technical details
 
-- Only the traffic of the login site goes through the proxy. The extension does not
-  look up the IP address or the timezone of the proxy.
+- Three sites go through the proxy: the PTC login site (`access.pokemon.com`), the page
+  that PTC opens after a good login (`www.pokemongolive.com`) and the hCaptcha page.
+  The extension does not look up the IP address or the timezone of the proxy.
 - During a login through a proxy, the extension sets the WebRTC policy of the browser to
   `disable_non_proxied_udp`. WebRTC then cannot show your real IP address. The extension
   sets the previous value again after the login.

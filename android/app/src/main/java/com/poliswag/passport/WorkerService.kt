@@ -44,7 +44,10 @@ class WorkerService : Service(), SlotListener {
     private class ActiveJob(
         val job: IncomingMessage.Job,
         val slot: LoginSlot,
+        /** Safe to show: the proxy's rule, or DIRECT (see Proxies.routeOf). */
         val route: String,
+        /** The key for per-exit state; never shown (see Proxies.routeKey). */
+        val routeKey: String,
         val rotating: Boolean,
         val startedAt: Long
     ) {
@@ -55,7 +58,7 @@ class WorkerService : Service(), SlotListener {
     private val slots = mutableListOf<LoginSlot>()
     private val active = LinkedHashMap<String, ActiveJob>() // by job ID
 
-    /** Routes resting after a failure, until this time (elapsedRealtime). */
+    /** Routes resting after a failure, until this time (elapsedRealtime), by route key. */
     private val coolUntilByRoute = HashMap<String, Long>()
     private val routeChallengeStrikes = HashMap<String, MutableList<Long>>()
 
@@ -283,8 +286,9 @@ class WorkerService : Service(), SlotListener {
                 if (msg.text.trim() != prefs.proxies) {
                     prefs.proxies = msg.text
                     val list = Proxies.parseList(prefs.proxies)
-                    val own = if (list.local || list.proxies.isEmpty()) " + the phone's own connection" else ""
-                    WorkerState.log("proxy list from the helper: ${list.proxies.size} proxies$own")
+                    val own = if (list.routes.contains(null)) " + the phone's own connection" else ""
+                    val none = if (list.routes.isEmpty()) "; no route, so logins are refused" else ""
+                    WorkerState.log("proxy list from the helper: ${list.proxies.size} proxies$own$none")
                     list.errors.forEach { WorkerState.log("proxy list from the helper: $it") }
                     pumpQueue()
                 }
@@ -305,7 +309,13 @@ class WorkerService : Service(), SlotListener {
         slots.add(LocalSlot(this, this))
         for (index in 1 until count) slots.add(RemoteSlot(this, index, this))
         if (count > 1) {
-            val routes = if (list.proxies.isEmpty()) "the phone's own IP" else "${list.routes.size} routes in turn"
+            val choices = list.routes
+            val routes = when {
+                choices.isEmpty() -> "no route, so logins are refused until the list has a valid proxy"
+                choices == listOf<ProxyEntry?>(null) -> "the phone's own IP"
+                choices.contains(null) -> "${choices.size} routes in turn, one of them the phone's own IP"
+                else -> "${choices.size} routes in turn"
+            }
             WorkerState.log("running up to $count logins at once, through $routes")
         }
         val memory = Parallel.memory(count, DeviceMemory.freeMb(this), prefs.loginMemorySamples)
@@ -371,22 +381,16 @@ class WorkerService : Service(), SlotListener {
     private fun pumpQueue() {
         if (isStopping || replaced) return
         val list = Proxies.parseList(prefs.proxies)
-        val proxies = list.proxies
-        // null is the direct connection: the only route with no proxies, or a LOCAL line.
+        // null is the direct connection: only with blank text or a LOCAL line.
         val choices: List<ProxyEntry?> = list.routes
-        val routes = choices.map { Proxies.routeOf(it) }
-        // With every route resting, a waiting login would sit for up to the whole rest,
-        // long past the caller's patience. Answer at once so it can try again later.
-        if (Parallel.allResting(routes, coolUntilByRoute, SystemClock.elapsedRealtime())) {
-            while (jobQueue.isNotEmpty()) {
-                val job = jobQueue.removeFirst()
-                clearQueueTimer(job.id)
-                sendResultPayload(Protocol.serializeResult(
-                    job.id, Protocol.STATUS_ERROR,
-                    reason = "every proxy is resting after a failure", category = "proxy"
-                ))
-                WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} -> ERROR (every proxy is resting after a failure)")
-            }
+        val routes = choices.map { Proxies.routeKey(it) }
+        // With no route, or with every route resting, a waiting login would sit for up to
+        // the whole rest, long past the caller's patience. Answer at once so it can try
+        // again later.
+        if (choices.isEmpty()) {
+            refuseQueue("the proxy list has no valid proxy")
+        } else if (Parallel.allResting(routes, coolUntilByRoute, SystemClock.elapsedRealtime())) {
+            refuseQueue("every proxy is resting after a failure")
         }
         while (jobQueue.isNotEmpty()) {
             val slot = slots.firstOrNull { s -> active.values.none { it.slot === s } } ?: break
@@ -404,16 +408,30 @@ class WorkerService : Service(), SlotListener {
         updateStatusNotification(currentNotificationSummary())
     }
 
+    /** Answers every waiting login with the same error: no route can take it now. */
+    private fun refuseQueue(reason: String) {
+        while (jobQueue.isNotEmpty()) {
+            val job = jobQueue.removeFirst()
+            clearQueueTimer(job.id)
+            sendResultPayload(Protocol.serializeResult(
+                job.id, Protocol.STATUS_ERROR, reason = reason, category = "proxy"
+            ))
+            WorkerState.log("job ${Protocol.shortId(job.id)} ${job.username} -> ERROR ($reason)")
+        }
+    }
+
     private fun startJob(slot: LoginSlot, job: IncomingMessage.Job, proxy: ProxyEntry?) {
         mainHandler.removeCallbacks(releaseSlotsRunnable)
         clearQueueTimer(job.id)
         acquireWakeLock()
         val route = Proxies.routeOf(proxy)
+        // The key comes from the proxy before {session} is replaced, as in pumpQueue.
+        val routeKey = Proxies.routeKey(proxy)
         val resolvedProxy = proxy?.let { Proxies.resolveSession(it, prefs.workerId, route) }
         val via = if (proxy != null) " via proxy ${proxy.label}" else ""
         WorkerState.log("job ${Protocol.shortId(job.id)} for ${job.username} — starting$via")
 
-        active[job.id] = ActiveJob(job, slot, route, resolvedProxy?.rotating == true, System.currentTimeMillis())
+        active[job.id] = ActiveJob(job, slot, route, routeKey, resolvedProxy?.rotating == true, System.currentTimeMillis())
         slot.start(job, resolvedProxy)
     }
 
@@ -465,41 +483,41 @@ class WorkerService : Service(), SlotListener {
      * ends any rest.
      */
     private fun noteRouteOutcome(job: ActiveJob, result: JobResult) {
-        val route = job.route
+        val key = job.routeKey
         val now = SystemClock.elapsedRealtime()
         if (result.challenged) {
-            val recent = (routeChallengeStrikes[route] ?: mutableListOf())
+            val recent = (routeChallengeStrikes[key] ?: mutableListOf())
                 .filter { now - it < CHALLENGE_STRIKE_WINDOW_MS }
                 .toMutableList()
             recent.add(now)
-            routeChallengeStrikes[route] = recent
+            routeChallengeStrikes[key] = recent
             if (recent.size >= CHALLENGE_STRIKE_COUNT && !job.rotating) {
                 val until = now + CHALLENGE_COOLDOWN_MS
-                if ((coolUntilByRoute[route] ?: 0L) < until) coolUntilByRoute[route] = until
+                if ((coolUntilByRoute[key] ?: 0L) < until) coolUntilByRoute[key] = until
                 WorkerState.log(
-                    "${routeLabel(route)} had ${recent.size} challenges recently; "
+                    "${routeLabel(key)} had ${recent.size} challenges recently; "
                         + "resting it for ${CHALLENGE_COOLDOWN_MS / 60_000} min"
                 )
             }
         } else if (result.status == Protocol.STATUS_SUCCESS) {
-            routeChallengeStrikes.remove(route)
+            routeChallengeStrikes.remove(key)
         }
         if (result.routeFailed) {
             // The next login gets a new IP: a rest would only stop the logins.
             if (job.rotating) return
             val minutes = prefs.proxyCooldownMinutes
             if (minutes <= 0) return
-            coolUntilByRoute[route] = SystemClock.elapsedRealtime() + minutes * 60_000L
-            WorkerState.log("${routeLabel(route)} failed; resting it for $minutes min")
-        } else if (result.status == Protocol.STATUS_SUCCESS && coolUntilByRoute.remove(route) != null) {
-            WorkerState.log("${routeLabel(route)} works again")
+            coolUntilByRoute[key] = SystemClock.elapsedRealtime() + minutes * 60_000L
+            WorkerState.log("${routeLabel(key)} failed; resting it for $minutes min")
+        } else if (result.status == Protocol.STATUS_SUCCESS && coolUntilByRoute.remove(key) != null) {
+            WorkerState.log("${routeLabel(key)} works again")
         }
     }
 
-    /** How the log names a route: the proxy's label, never its password. */
-    private fun routeLabel(route: String): String {
-        if (route == Proxies.DIRECT) return "the phone's own connection"
-        val proxy = Proxies.parseList(prefs.proxies).proxies.firstOrNull { Proxies.routeOf(it) == route }
+    /** How the log names a route: the proxy's label, never its key or password. */
+    private fun routeLabel(routeKey: String): String {
+        if (routeKey == Proxies.DIRECT) return "the phone's own connection"
+        val proxy = Proxies.parseList(prefs.proxies).proxies.firstOrNull { Proxies.routeKey(it) == routeKey }
         return "proxy ${proxy?.label ?: "?"}"
     }
 

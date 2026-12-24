@@ -371,7 +371,7 @@ function cookieDetailsFor(cookie, storeId) {
 
 async function restoreRouteCookies(tab, route) {
   if (!(settings.reuseImpervaCookies || settings.warmImpervaCookies) || !impervaJar || !chrome.cookies) return null;
-  const key = proxies.routeOf(route);
+  const key = proxies.routeKey(route);
   const state = impervaJar.take(key);
   // With reuse off, a warmed set is for one login only.
   if (!settings.reuseImpervaCookies) impervaJar.record(key, false, []);
@@ -401,7 +401,7 @@ async function saveRouteCookies(tabId, incognito, route, success, storage) {
     warnCookiesOnce('cookie reuse needs the extension "cookies" permission; reload the extension to grant it');
     return;
   }
-  const key = proxies.routeOf(route);
+  const key = proxies.routeKey(route);
   if (!success) {
     impervaJar.record(key, false, []);
     return;
@@ -880,7 +880,7 @@ let proxyList = null; // parseList() of the helper's list, or null when it sent 
 let proxyListText = null;
 let proxyIndex = 0;
 let clearingChromeProxy = false;
-const tabRoutes = new Map(); // tabId -> route (null = own connection), Firefox only
+const tabRoutes = new Map(); // tabId -> proxy route, Firefox only
 let chromeRoute = null; // the route Chrome's proxy setting points at now
 const waitingJobs = [];
 const routeRestUntil = new Map(); // route key -> time it may be used again
@@ -907,9 +907,10 @@ function pumpJobs() {
     return;
   }
   if (!PER_TAB_PROXY && !usingProxies() && chromeRoute) {
-    // The list lost its proxies: let the running login end on its proxy, then give
-    // the PTC site its own connection back before the next login starts.
-    if (tabJobs.size + startingJobs.size > 0 || clearingChromeProxy) return;
+    // The list lost its proxies: let the running login end on its proxy and its window
+    // close, then give the PTC site its own connection back.
+    if (tabJobs.size + startingJobs.size + closingWindows + finishingJobs > 0
+        || clearingChromeProxy) return;
     clearingChromeProxy = true;
     chrome.proxy.settings.clear({ scope: 'regular' }).catch(() => {}).finally(() => {
       chromeRoute = null;
@@ -927,25 +928,26 @@ function pumpJobs() {
   }
 }
 
-// Next route that is not resting after a failure. Returns { allResting: true }
-// when every route (including the browser's own connection) is cooling down.
+// Next route that is not resting after a failure. Returns { allResting: true } when
+// every route is cooling down, and { noRoute: true } when the list gave no route.
 function pickRoute(now = Date.now()) {
-  const routes = usingProxies() ? proxyList.routes : [null];
+  const routes = proxyList ? proxyList.routes : [null];
+  if (routes.length === 0) return { route: null, noRoute: true };
   for (let i = 0; i < routes.length; i++) {
     const index = (proxyIndex + i) % routes.length;
     const route = routes[index];
-    const key = proxies.routeOf(route);
+    const key = proxies.routeKey(route);
     const until = routeRestUntil.get(key) || 0;
     if (until > now) continue;
     if (until) routeRestUntil.delete(key);
-    if (usingProxies()) proxyIndex = (index + 1) % routes.length;
+    if (proxyList) proxyIndex = (index + 1) % routes.length;
     return { route, allResting: false };
   }
   return { route: null, allResting: true };
 }
 
 function noteRouteOutcome(job, result) {
-  const key = proxies.routeOf(job.route);
+  const key = proxies.routeKey(job.route);
   if (job.challenged) {
     const now = Date.now();
     const recent = (routeChallengeStrikes.get(key) || [])
@@ -1242,8 +1244,11 @@ function setProxyList(text) {
   proxyIndex = 0;
   if (warmPlanner) warmPlanner.clear();
   if (warming) cancelWarming('proxy list changed');
-  const own = proxyList.local || !proxyList.proxies.length ? " + the browser's own connection" : '';
+  const own = proxyList.routes.includes(null) ? " + the browser's own connection" : '';
   log(`proxy list from the helper: ${proxyList.proxies.length} proxies${own}`);
+  if (proxyList.routes.length === 0) {
+    log('the proxy list has no valid proxy: logins are refused until the helper sends a good list');
+  }
   for (const err of proxyList.errors) log(`proxy list from the helper: ${err}`);
   pumpJobs();
 }
@@ -1306,14 +1311,17 @@ async function maybeWarmNextRoute() {
   if (waitingJobs.length > 0 || tabJobs.size + startingJobs.size + closingWindows + finishingJobs > 0) {
     return;
   }
-  const routes = (usingProxies() ? proxyList.routes : [null]).filter((route) => !(route && route.rotating));
+  const list = proxyList ? proxyList.routes : [null];
+  const routes = list.filter((route) => !(route && route.rotating));
   if (routes.length === 0) {
-    warmNoticeOnce('bot-check warming skipped: no non-rotating routes');
+    warmNoticeOnce(list.length === 0
+      ? 'bot-check warming skipped: the proxy list has no valid route'
+      : 'bot-check warming skipped: no non-rotating routes');
     return;
   }
   const choice = warmPlanner.pick(
-    routes.filter((route) => (routeRestUntil.get(proxies.routeOf(route)) || 0) <= Date.now()),
-    proxies.routeOf,
+    routes.filter((route) => (routeRestUntil.get(proxies.routeKey(route)) || 0) <= Date.now()),
+    proxies.routeKey,
     (key, now) => impervaJar.hasFresh(key, now),
     Date.now(),
   );
@@ -1349,7 +1357,7 @@ async function maybeWarmNextRoute() {
     if (!win || win.id == null || !tab || tab.id == null) {
       throw new Error('could not open a background private window');
     }
-    if (PER_TAB_PROXY) tabRoutes.set(tab.id, w.route);
+    if (PER_TAB_PROXY && w.route) tabRoutes.set(tab.id, w.route);
     w.usedProxy = !!w.route;
     if (w.usedProxy) {
       await enableWebRtcGuard();
@@ -1381,7 +1389,6 @@ async function maybeWarmNextRoute() {
   } finally {
     if (warming === w) warming = null;
     if (w.tabId != null) releaseDebugger(w.tabId);
-    if (w.tabId != null && PER_TAB_PROXY) tabRoutes.delete(w.tabId);
     if (w.windowId != null || w.tabId != null) {
       closingWindows += 1;
       try {
@@ -1404,9 +1411,14 @@ async function maybeWarmNextRoute() {
 }
 
 if (PER_TAB_PROXY) {
+  // Answer only for a tab with a proxy route. All other tabs keep Firefox's own settings.
+  // The null at the end stops the fallback to Firefox's own proxy when this proxy fails.
   proxyApi.onRequest.addListener(
-    (details) => proxies.firefoxProxyInfo(tabRoutes.get(details.tabId) || null),
-    { urls: ['https://access.pokemon.com/*'] },
+    (details) => {
+      const route = tabRoutes.get(details.tabId);
+      return route ? [proxies.firefoxProxyInfo(route), null] : undefined;
+    },
+    { urls: proxies.loginHostPatterns() },
   );
 } else if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
   // Chrome asks for the proxy's password here; the PAC script cannot carry it.
@@ -1416,7 +1428,7 @@ if (PER_TAB_PROXY) {
     } else {
       callback({});
     }
-  }, { urls: ['https://access.pokemon.com/*'] }, ['asyncBlocking']);
+  }, { urls: proxies.loginHostPatterns() }, ['asyncBlocking']);
   // The setting stays after the tab closes; give the PTC site its own connection back.
   window.addEventListener('pagehide', () => {
     if (chromeRoute) chrome.proxy.settings.clear({ scope: 'regular' });
@@ -1716,11 +1728,14 @@ async function startJob(job) {
     return;
   }
   const choice = pickRoute();
-  if (choice.allResting) {
+  const refusal = choice.noRoute
+    ? 'the proxy list has no valid proxy'
+    : (choice.allResting ? 'every proxy is resting after a failure' : '');
+  if (refusal) {
     stats.total += 1;
     stats.failed += 1;
-    sendResult({ id: job.id, status: 'ERROR', reason: 'every proxy is resting after a failure', category: 'proxy' });
-    log(`job ${shortId(job.id)} ${job.username} -> ERROR (every proxy is resting after a failure)`);
+    sendResult({ id: job.id, status: 'ERROR', reason: refusal, category: 'proxy' });
+    log(`job ${shortId(job.id)} ${job.username} -> ERROR (${refusal})`);
     render();
     return;
   }
@@ -1770,19 +1785,19 @@ async function startJob(job) {
   stats.total += 1;
   render();
 
-  if (usingProxies()) {
-    try {
-      if (PER_TAB_PROXY) tabRoutes.set(tab.id, route);
-      else await applyChromeProxy(route);
-      log(`job ${shortId(job.id)} ${job.username} — through ${proxies.label(route)}`);
-    } catch (err) {
-      // Never fall back to the own connection without saying so: fail the login.
-      finishJob(tab.id, { status: 'ERROR', reason: `could not set the proxy: ${err && err.message ? err.message : err}` });
-      return;
-    }
+  // Apply the route chosen before the tab opened: a proxy login must never run without it.
+  try {
+    if (PER_TAB_PROXY) {
+      if (route) tabRoutes.set(tab.id, route);
+    } else if (route || chromeRoute) await applyChromeProxy(route);
+    log(`job ${shortId(job.id)} ${job.username} — through ${proxies.label(route)}`);
+  } catch (err) {
+    // Never fall back to the own connection without saying so: fail the login.
+    finishJob(tab.id, { status: 'ERROR', reason: `could not set the proxy: ${err && err.message ? err.message : err}` });
+    return;
   }
 
-  if (usingProxies() && route) await enableWebRtcGuard();
+  if (route) await enableWebRtcGuard();
   // The job can end during the awaits above: do not touch the cookies of the next login.
   const ended = () => !tabJobs.has(tab.id);
   if (ended()) {
@@ -1937,7 +1952,6 @@ function finishJob(tabId, result, { closeTab = true } = {}) {
   if (!job) return;
   clearImpervaReload(job);
   tabJobs.delete(tabId);
-  tabRoutes.delete(tabId);
   challengedJobs.delete(job.id);
   clearJobWatchdog(tabId);
   persistOpenTabs();
@@ -2005,7 +2019,6 @@ function cancelJob(id, status) {
     if (job.id !== id) continue;
     clearImpervaReload(job);
     tabJobs.delete(tabId);
-    tabRoutes.delete(tabId);
     challengedJobs.delete(id);
     clearJobWatchdog(tabId);
     persistOpenTabs();
@@ -2396,6 +2409,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 // hang to timeout. finishJob logs it with the reason and duration; closeTab:false because
 // the tab is already gone.
 chrome.tabs.onRemoved.addListener((tabId) => {
+  if (PER_TAB_PROXY) tabRoutes.delete(tabId);
   clearJobWatchdog(tabId);
   if (tabJobs.has(tabId)) {
     finishJob(tabId, { status: 'ERROR', reason: 'job tab closed' }, { closeTab: false });

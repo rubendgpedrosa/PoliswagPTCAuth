@@ -7,6 +7,15 @@
   const SCHEMES = ['http', 'https', 'socks5'];
   const ROTATING = /^rotating\s+/i;
 
+  // Every host of one login: the PTC login page, the code redirect page, and hCaptcha.
+  // A '*.' host means the domain itself and each subdomain.
+  const LOGIN_HOSTS = ['access.pokemon.com', 'www.pokemongolive.com', '*.hcaptcha.com'];
+
+  // The same hosts as match patterns for the urls filters; a wildcard covers the bare domain.
+  function loginHostPatterns() {
+    return LOGIN_HOSTS.map((host) => `https://${host}/*`);
+  }
+
   // Accepted forms: host:port, host:port:user:pass, user:pass@host:port, and any of
   // these with http://, https:// or socks5:// in front. ROTATING before a line marks
   // a proxy that changes its IP by itself. Errors never quote the line, because a
@@ -107,7 +116,8 @@
   }
 
   // Blank lines and # comments are skipped. LOCAL is the browser's own connection, as
-  // one more route. routes: null = own connection; no proxies means only that.
+  // one more route. A list with no valid proxy gives no route at all, unless it holds
+  // LOCAL or is blank. A login then refuses to run.
   function parseList(text) {
     const proxies = [];
     const errors = [];
@@ -125,7 +135,9 @@
         errors.push(`line ${index + 1}: ${err.message}`);
       }
     });
-    const routes = proxies.length === 0 ? [null] : (local ? [null] : []).concat(proxies);
+    const routes = proxies.length === 0
+      ? (local || !String(text || '').trim() ? [null] : [])
+      : (local ? [null] : []).concat(proxies);
     return { proxies, errors, local, routes };
   }
 
@@ -145,6 +157,12 @@
     return `${proxy.scheme}://${hostPort(proxy)}`;
   }
 
+  // State key per exit that also holds the credentials, so never log it or send it out.
+  function routeKey(proxy) {
+    if (!proxy) return 'direct';
+    return JSON.stringify([routeOf(proxy), proxy.username || '', proxy.password || '']);
+  }
+
   // Accept-Language value for a route's locale hint. A bare language such as "en"
   // must not repeat itself ("en;q=0.9" would be malformed-ish and looks odd).
   function acceptLanguage(locale) {
@@ -156,12 +174,17 @@
     return `${tag},${primary};q=0.9`;
   }
 
-  // Chrome: a PAC script that sends only the PTC login site through the proxy, so the
-  // rest of the browser keeps its own connection.
+  // Chrome: a PAC script that sends only the login hosts through the proxy, so the rest
+  // of the browser keeps its own connection. Plain ES5: Chrome's PAC engine is limited.
   function pacScript(proxy) {
     const kind = { http: 'PROXY', https: 'HTTPS', socks5: 'SOCKS5' }[proxy.scheme];
     const target = JSON.stringify(`${kind} ${hostPort(proxy)}`);
-    return `function FindProxyForURL(url, host) {\n  if (host === "access.pokemon.com") return ${target};\n  return "DIRECT";\n}`;
+    const test = LOGIN_HOSTS.map((host) => {
+      if (!host.startsWith('*.')) return `host === ${JSON.stringify(host)}`;
+      // The leading dot makes the bare domain match and evilhcaptcha.com not.
+      return `("." + host).slice(-${host.length - 1}) === ${JSON.stringify(host.slice(1))}`;
+    }).join(' || ');
+    return `function FindProxyForURL(url, host) {\n  if (${test}) return ${target};\n  return "DIRECT";\n}`;
   }
 
   // Firefox: the answer for proxy.onRequest. null (own connection) gives "direct".
@@ -176,7 +199,10 @@
     return info;
   }
 
-  const api = { parseLine, parseList, label, routeOf, acceptLanguage, pacScript, firefoxProxyInfo };
+  const api = {
+    parseLine, parseList, label, routeOf, routeKey, loginHostPatterns,
+    acceptLanguage, pacScript, firefoxProxyInfo,
+  };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.proxies = api;
 })(typeof self !== 'undefined' ? self : globalThis);

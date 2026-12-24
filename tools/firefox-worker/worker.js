@@ -123,10 +123,6 @@ function hostPort(proxy) {
   return proxy.host.includes(':') ? `[${proxy.host}]:${proxy.port}` : `${proxy.host}:${proxy.port}`;
 }
 
-function routeKey(route) {
-  return proxies.routeOf(route);
-}
-
 function routeWithMap(route) {
   if (!route) return null;
   const mapped = config.proxyMap.get(`${route.host}:${route.port}`);
@@ -192,11 +188,13 @@ function usingProxies() {
 
 function pickRoute(now = Date.now()) {
   const list = routes();
+  // A list with no valid proxy gives no route, so the job cannot use the own connection.
+  if (list.length === 0) return { route: null, noRoute: true };
   if (!usingProxies()) return { route: null, allResting: false };
   for (let i = 0; i < list.length; i++) {
     const index = (proxyIndex + i) % list.length;
     const route = list[index];
-    const key = routeKey(route);
+    const key = proxies.routeKey(route);
     const until = routeRestUntil.get(key) || 0;
     if (until > now) continue;
     if (until) routeRestUntil.delete(key);
@@ -207,7 +205,7 @@ function pickRoute(now = Date.now()) {
 }
 
 function noteRouteOutcome(route, result) {
-  const key = routeKey(route);
+  const key = proxies.routeKey(route);
   if (result.status === 'SUCCESS') {
     routeRestUntil.delete(key);
     routeChallengeStrikes.delete(key);
@@ -241,7 +239,7 @@ function sendResult(job, result, engine) {
   if (result.reason) payload.reason = result.reason;
   if (result.category) payload.category = result.category;
   if (result.route_failed) payload.route_failed = true;
-  if (job.route !== undefined) payload.route = routeKey(job.route);
+  if (job.route !== undefined) payload.route = proxies.routeOf(job.route);
   noteRouteOutcome(job.route, result);
   log(`job ${shortId(job.id)} ${job.username} -> ${result.status}`
     + (result.reason ? ` (${result.reason})` : ''));
@@ -271,8 +269,11 @@ function handleProxiesMessage(text) {
   proxyIndex = 0;
   routeRestUntil.clear();
   routeChallengeStrikes.clear();
-  const own = proxyList.local || !proxyList.proxies.length ? " + the browser's own connection" : '';
+  const own = proxyList.routes.includes(null) ? " + the browser's own connection" : '';
   log(`proxy list from the helper: ${proxyList.proxies.length} proxies${own}`);
+  if (proxyList.routes.length === 0) {
+    log('the proxy list has no valid proxy: jobs are refused until the helper sends a good list');
+  }
   for (const err of proxyList.errors) log(`proxy list error: ${err}`);
   for (const route of proxyList.proxies) {
     const mapped = routeWithMap(route);
@@ -875,6 +876,10 @@ async function handleJob(job) {
   currentJob = jobCtx;
 
   const pick = pickRoute();
+  if (pick.noRoute) {
+    sendResult(jobCtx, { status: 'ERROR', reason: 'the proxy list has no valid proxy', category: 'proxy' });
+    return;
+  }
   if (pick.allResting) {
     sendResult(jobCtx, { status: 'ERROR', reason: 'every proxy is resting after a failure', category: 'proxy' });
     return;
@@ -910,13 +915,16 @@ async function handleJob(job) {
       + (mapped && mapped !== route ? ` via local ${mapped.scheme}://${hostPort(mapped)}` : '')
       + ` tz=${tz} lang=${locale}`);
 
+    const launchPrefs = {
+      'dom.webdriver.enabled': false,
+      'browser.aboutConfig.showWarning': false,
+    };
+    // Playwright's proxy setting does not cover WebRTC: keep that traffic on the proxy too.
+    if (route) launchPrefs['media.peerconnection.ice.proxy_only'] = true;
     browser = await firefox.launch({
       headless: config.headless,
       timeout: 25_000,
-      firefoxUserPrefs: {
-        'dom.webdriver.enabled': false,
-        'browser.aboutConfig.showWarning': false,
-      },
+      firefoxUserPrefs: launchPrefs,
     });
     engine = `${engineBase} ${browser.version()}`;
 

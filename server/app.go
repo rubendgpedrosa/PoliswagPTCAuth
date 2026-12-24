@@ -67,8 +67,9 @@ type App struct {
 	// refused counts the PTC 403s in a row for the same kind of pair. A success removes it.
 	refused map[[32]byte]int
 
-	proxies       string // last text read from proxiesPath
-	proxiesLoaded bool
+	proxies       string // last usable text read from proxiesPath
+	proxiesLoaded bool   // a usable list was read at least once
+	proxiesNoLine bool   // proxiesPath has no usable line, and that is already logged
 }
 
 // PTC answers a login with a 403 and "An unexpected error occurred. Please contact
@@ -272,6 +273,16 @@ func (a *App) handleLoginCode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	creds := sha256.Sum256([]byte(payload.Username + "\x00" + payload.Password))
+	// Without a list the login leaves from the worker's own address, not the helper's.
+	a.mu.Lock()
+	noProxies := a.proxiesPath != "" && !a.proxiesLoaded
+	a.mu.Unlock()
+	if noProxies {
+		a.logger.Printf("[http] no usable proxy list from %s, not queueing the login for %s", a.proxiesPath, payload.Username)
+		code, body := toHTTP(AuthResult{Status: "ERROR"})
+		sendJSON(w, code, body)
+		return
+	}
 	a.mu.Lock()
 	final := a.final[creds]
 	a.mu.Unlock()
