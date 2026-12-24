@@ -1,6 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseLine, parseList, label, pacScript, firefoxProxyInfo } = require('../lib/proxies');
+const fs = require('node:fs');
+const path = require('node:path');
+const proxies = require('../lib/proxies');
+const {
+  parseLine, parseList, label, routeOf, routeKey, loginHostPatterns, pacScript, firefoxProxyInfo,
+} = proxies;
 
 test('parseLine reads every accepted form', () => {
   assert.deepStrictEqual(parseLine('1.2.3.4:8080'), { scheme: 'http', host: '1.2.3.4', port: 8080, username: '', password: '' });
@@ -36,6 +41,17 @@ test('routes: no proxies is the own connection; without LOCAL only the proxies',
   assert.ok(!parseList('a:1').routes.includes(null));
 });
 
+test('a list without a valid proxy gives no route unless it is blank or holds LOCAL', () => {
+  assert.deepStrictEqual(parseList('   \n\t\n').routes, [null]);
+  assert.deepStrictEqual(parseList(null).routes, [null]);
+  assert.deepStrictEqual(parseList('LOCAL\n# a comment\nuser:secret@nope').routes, [null]);
+  // Comments alone and invalid lines alone must not become the own connection.
+  assert.deepStrictEqual(parseList('# only a comment').routes, []);
+  assert.deepStrictEqual(parseList('# one\n# two\n').routes, []);
+  assert.deepStrictEqual(parseList('user:secret@nope\nh:99999\nftp://h:1').routes, []);
+  assert.deepStrictEqual(parseList('# a\n').proxies, []);
+});
+
 test('label never shows the password', () => {
   assert.strictEqual(label(parseLine('user:secret@host:8080')), 'proxy http host:8080');
   assert.strictEqual(label(null), "the browser's own connection");
@@ -58,7 +74,7 @@ test('acceptLanguage builds a coherent header and does not repeat a bare languag
   assert.strictEqual(proxies.acceptLanguage(''), '');
 });
 
-test('pacScript sends only the PTC site through the proxy', () => {
+test('pacScript sends only the login hosts through the proxy', () => {
   const pac = pacScript(parseLine('https://user:secret@[::1]:443'));
   assert.ok(pac.includes('"HTTPS [::1]:443"'));
   assert.ok(pac.includes('"access.pokemon.com"'));
@@ -68,6 +84,58 @@ test('pacScript sends only the PTC site through the proxy', () => {
   assert.strictEqual(FindProxyForURL('https://access.pokemon.com/login', 'access.pokemon.com'), 'HTTPS [::1]:443');
   assert.strictEqual(FindProxyForURL('https://example.com/', 'example.com'), 'DIRECT');
   assert.strictEqual(new Function(`${pacScript(parseLine('socks5://h:1080'))}; return FindProxyForURL;`)()('', 'access.pokemon.com'), 'SOCKS5 h:1080');
+});
+
+test('pacScript covers every login host and no similar host', () => {
+  const FindProxyForURL = new Function(`${pacScript(parseLine('http://h:8080'))}; return FindProxyForURL;`)();
+  const through = (host) => FindProxyForURL(`https://${host}/login`, host);
+  for (const host of ['access.pokemon.com', 'www.pokemongolive.com',
+    'hcaptcha.com', 'api.hcaptcha.com', 'newassets.hcaptcha.com', 'a.b.hcaptcha.com']) {
+    assert.strictEqual(through(host), 'PROXY h:8080', host);
+  }
+  for (const host of ['evilhcaptcha.com', 'hcaptcha.com.evil.test', 'www.pokemon.com',
+    'pokemongolive.com', 'example.com']) {
+    assert.strictEqual(through(host), 'DIRECT', host);
+  }
+});
+
+test('routeKey keeps two exits on one host:port apart; routeOf carries no credentials', () => {
+  const a = parseLine('user:one@h:8080');
+  const b = parseLine('user:two@h:8080');
+  const c = parseLine('other:one@h:8080');
+  assert.strictEqual(routeOf(a), 'http://h:8080');
+  assert.strictEqual(routeOf(b), routeOf(a));
+  assert.notStrictEqual(routeKey(a), routeKey(b));
+  assert.notStrictEqual(routeKey(a), routeKey(c));
+  assert.notStrictEqual(routeKey(parseLine('h:8080')), routeKey(a));
+  assert.strictEqual(routeKey(parseLine('h:8080')), routeKey(parseLine('http://h:8080/')));
+  assert.strictEqual(routeKey(null), 'direct');
+  assert.strictEqual(routeOf(null), 'direct');
+  for (const shown of [routeOf(a), label(a)]) {
+    assert.ok(!shown.includes('one'), shown);
+    assert.ok(!shown.includes('user'), shown);
+  }
+});
+
+test('the same host list feeds the PAC script and the listener filters', () => {
+  assert.deepStrictEqual(loginHostPatterns(), [
+    'https://access.pokemon.com/*', 'https://www.pokemongolive.com/*', 'https://*.hcaptcha.com/*',
+  ]);
+});
+
+test('manifest host permissions cover every login host', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'manifest.json'), 'utf8'));
+  const coversHost = (host) => (manifest.host_permissions || []).some((origin) => {
+    const match = /^https:\/\/([^/]+)\/\*$/.exec(origin);
+    if (!match) return false;
+    const allowed = match[1];
+    if (!allowed.startsWith('*.')) return allowed === host;
+    const domain = allowed.slice(2);
+    return host === domain || host.endsWith(`.${domain}`);
+  });
+  for (const host of ['access.pokemon.com', 'www.pokemongolive.com', 'hcaptcha.com', 'api.hcaptcha.com']) {
+    assert.ok(coversHost(host), `manifest.json must allow ${host}`);
+  }
 });
 
 test('firefoxProxyInfo carries the password only in the proxy header', () => {

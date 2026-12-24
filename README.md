@@ -411,8 +411,16 @@ helper, the extension uses the browser's own connection.
    [Settings](#settings)). In Docker, mount the file into the container.
 
 The helper sends the list to the extension when the extension connects, and again
-when the file changes. Each login uses the next proxy on the list. Only the PTC
-login site goes through the proxy. The rest of the browser keeps its own connection.
+when the file changes. Each login uses the next proxy on the list. The PTC login
+site, the page that PTC opens after a good login (`www.pokemongolive.com`) and the
+hCaptcha page go through the proxy. The rest of the browser keeps its own connection.
+In Chrome, Edge and Brave the proxy setting applies to all tabs, because these
+browsers have one proxy setting for the whole browser.
+
+If the file has no usable line, the helper sends nothing and keeps the last good
+list. Thus a file that is empty for a moment does not put a login on the browser's own
+connection. If there was never a good list, each login fails at once with an error.
+To use the browser's own connection, write a `LOCAL` line.
 
 | Browser | Logins with proxies |
 |---|---|
@@ -534,7 +542,7 @@ values.
 | `JOB_TIMEOUT_MS` | `70000` | The maximum time for a login, in milliseconds (70 seconds). After this time, the helper stops the login. Keep it some seconds below `remote_auth_timeout_seconds` in Dragonite. Example: `115000` for 120 seconds. |
 | `LOCAL_WORKERS` | `true` (`false` in Docker) | Lets the extension on the helper's own PC connect without the token. |
 | `UPDATE_CHECK` | `true` | One time each day, the helper gets the newest version from this project's GitHub releases. When it is newer, the helper writes it in the log and tells the app and the extension. They then show an "update available" notice. Set `false` to stop the check. |
-| `PROXIES_FILE` | not set | A file with the proxy list for the workers, one proxy per line. A `LOCAL` line is the worker's own connection. The helper sends the list to each worker when it connects, and again within 30 seconds after the file changes. The workers then use this list in place of their own. |
+| `PROXIES_FILE` | not set | A file with the proxy list for the workers, one proxy per line. An empty line and a line that starts with `#` are not proxies. A `LOCAL` line is the worker's own connection. The helper sends the list to each worker when it connects, and again within 30 seconds after the file changes. The workers then use this list in place of their own. The helper never sends a list without a usable line, and it keeps the last good list. If there was never a good list, each login fails at once with `ERROR`. |
 | `DISCORD_WEBHOOK_URL` | not set | A Discord webhook. The helper sends one message to it for each captcha, with the address of the phone. |
 | `CAPTCHA_SCREEN_URL` | not set | A link to put in the captcha message, for example a page that shows the phone screen. |
 | `TLS_KEY`, `TLS_CERT`, `WSS_PORT` | made by `cert` | Your own certificate for secure connections, and its port (`5443`). |

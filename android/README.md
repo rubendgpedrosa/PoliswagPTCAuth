@@ -154,6 +154,8 @@ The screen closes automatically when the login is complete.
 To send PTC logins through proxies, tap **Proxies** in Settings. Type
 one proxy on each line. Each login uses the next proxy on the list. The app skips a
 proxy that rests after a failure. Keep the box empty to connect without a proxy.
+A list with no valid proxy and no `LOCAL` line stops all logins. The app does not use
+the phone's own connection in that case.
 
 ```text
 LOCAL
@@ -178,7 +180,9 @@ user-session-{session}:pass@host:port
 - The app does not look up the IP address or the timezone of the proxy.
 - To give the login page the timezone of the proxy, add `TZ=` to the line. Example:
   `host:port TZ=Europe/Lisbon`. Without it, the page uses the timezone of the phone.
-- The app blocks direct WebRTC connections, so the page cannot see your real IP address.
+- The app blocks direct WebRTC connections in the PTC login page, so that page cannot
+  see your real IP address. The block does not cover a captcha frame that another site
+  loads.
 - If the helper has a proxy list (`PROXIES_FILE`), the helper sends it to the app.
   The app then uses that list in place of the **Proxies** box. The event log shows
   each new list.

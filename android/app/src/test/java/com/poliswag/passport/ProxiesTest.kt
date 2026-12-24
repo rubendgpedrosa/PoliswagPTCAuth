@@ -53,6 +53,21 @@ class ProxiesTest {
     }
 
     @Test
+    fun aListWithNoValidProxyHasNoRouteUnlessItIsBlank() {
+        val commentsOnly = Proxies.parseList("# first\n# second\n")
+        assertTrue(commentsOnly.proxies.isEmpty())
+        assertTrue(commentsOnly.routes.isEmpty())
+
+        val invalidOnly = Proxies.parseList("ftp://h:1\nh:99999\n")
+        assertEquals(2, invalidOnly.errors.size)
+        assertTrue(invalidOnly.routes.isEmpty())
+
+        // Blank text still means the own connection, and LOCAL brings it back.
+        assertEquals(listOf<ProxyEntry?>(null), Proxies.parseList("").routes)
+        assertEquals(listOf<ProxyEntry?>(null), Proxies.parseList("LOCAL\n# note\nbad line\n").routes)
+    }
+
+    @Test
     fun localLineAddsTheOwnConnectionInFront() {
         val a = ProxyEntry("http", "a", 1)
         assertEquals(listOf(null, a), Proxies.parseList("http://a:1\nlocal\n").routes)
@@ -68,6 +83,25 @@ class ProxiesTest {
         val p = Proxies.parseLine("http://user:secret@host:8080")
         assertEquals("http://host:8080", Proxies.routeOf(p))
         assertFalse(Proxies.routeOf(p).contains("secret"))
+    }
+
+    @Test
+    fun routeKeyTellsProxiesWithDifferentCredentialsApart() {
+        val a = Proxies.parseLine("user-a:pass-a@host:8080")
+        val b = Proxies.parseLine("user-b:pass-a@host:8080")
+        val c = Proxies.parseLine("user-a:pass-b@host:8080")
+        assertEquals(Proxies.DIRECT, Proxies.routeKey(null))
+        assertEquals(Proxies.routeKey(a), Proxies.routeKey(Proxies.parseLine("http://user-a:pass-a@host:8080/")))
+        assertFalse(Proxies.routeKey(a) == Proxies.routeKey(b))
+        assertFalse(Proxies.routeKey(a) == Proxies.routeKey(c))
+        assertFalse(Proxies.routeKey(a) == Proxies.routeKey(null))
+        // A credential that holds the separator must not make two exits look alike.
+        val withPipe = Proxies.parseLine("user-a|b:pass-a@host:8080")
+        val splitOther = Proxies.parseLine("user-a:b|pass-a@host:8080")
+        assertFalse(Proxies.routeKey(withPipe) == Proxies.routeKey(splitOther))
+        // The safe name stays one per host:port, without credentials.
+        assertEquals(Proxies.routeOf(a), Proxies.routeOf(b))
+        assertFalse(Proxies.routeOf(a).contains("user-a") || Proxies.routeOf(a).contains("pass-a"))
     }
 
     @Test

@@ -179,6 +179,8 @@ func serve(cfg Config, logger *log.Logger) error {
 	})
 	proxiesCtx, stopProxies := context.WithCancel(context.Background())
 	defer stopProxies()
+	// Before the server listens, so the first login already knows the list.
+	app.loadProxies()
 	go app.WatchProxies(proxiesCtx)
 	if updates != nil {
 		updateCtx, stopUpdates := context.WithCancel(context.Background())

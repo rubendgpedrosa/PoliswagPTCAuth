@@ -73,10 +73,14 @@ release) and again when its daily check finds a new one. A worker compares
 `proxies` is the helper's proxy list (`PROXIES_FILE`), one proxy per line, in the
 same forms as the Android app's **Proxies** box. A `LOCAL` line is the worker's own
 connection. `ROTATING` before a proxy marks a proxy that changes its IP address
-automatically. An empty list means the worker's own connection only. The worker replaces
-its own list with it. The helper sends it when a worker connects, before any job, and
-again when the file changes. Without `PROXIES_FILE` the helper never sends it. The
-list can hold proxy passwords: it goes only to workers that gave the token.
+automatically. The worker replaces its own list with it. The helper sends it when a
+worker connects, before any job, and again when the file changes. Without `PROXIES_FILE`
+the helper never sends it. The helper never sends a list without a usable line, and it
+keeps the last good list. Thus it never sends an empty list. To use the worker's own
+connection, write a `LOCAL` line. If there was never a good list, the helper answers
+each login with `ERROR`. A worker that gets a list with no valid proxy and no `LOCAL`
+line must refuse the login, and must not use its own connection. The list can hold
+proxy passwords: it goes only to workers that gave the token.
 Optional trailing hints `TZ=<IANA timezone>` and `LANG=<locale>` may follow a proxy
 line; the extension uses them for CDP timezone/locale/Accept-Language emulation.
 Android workers also replace `{session}` in a proxy username/password with a stable

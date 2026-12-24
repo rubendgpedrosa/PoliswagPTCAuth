@@ -395,8 +395,12 @@ class SettingsActivity : AppCompatActivity() {
     private fun refreshRows() {
         urlValue.text = prefs.helperUrl.ifBlank { "Not set" }
         tokenValue.text = if (prefs.workerToken.isBlank()) "Not set" else "••••••••"
-        val configured = Proxies.parseList(prefs.proxies).proxies.size
-        proxiesValue.text = "$configured configured"
+        val list = Proxies.parseList(prefs.proxies)
+        proxiesValue.text = if (list.routes.isEmpty()) {
+            "No valid proxy: logins are refused"
+        } else {
+            "${list.proxies.size} configured"
+        }
         loginsValue.text = prefs.parallelLogins.toString()
         cooldownValue.text = if (prefs.proxyCooldownMinutes <= 0) "Off" else "${prefs.proxyCooldownMinutes} min"
         workerIdValue.text = prefs.workerId

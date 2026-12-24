@@ -21,13 +21,24 @@ data class ProxyEntry(
     val hasCredentials: Boolean get() = username.isNotEmpty()
 }
 
-data class ProxyParseResult(val proxies: List<ProxyEntry>, val errors: List<String>, val local: Boolean = false) {
+data class ProxyParseResult(
+    val proxies: List<ProxyEntry>,
+    val errors: List<String>,
+    val local: Boolean = false,
+    /** The text was not blank. Blank text asks for no proxy at all. */
+    val hasText: Boolean = true
+) {
     /**
-     * The routes for logins, in turn: null is the device's own connection. No proxies
-     * means only the own connection; a LOCAL line adds it in front of the proxies.
+     * The routes for logins, in turn: null is the device's own connection. A LOCAL line
+     * adds it in front of the proxies. Blank text means only the own connection; a list
+     * with no valid proxy and no LOCAL line has no routes, so logins are refused.
      */
     val routes: List<ProxyEntry?>
-        get() = if (proxies.isEmpty()) listOf(null) else (if (local) listOf(null) else emptyList<ProxyEntry?>()) + proxies
+        get() = when {
+            proxies.isNotEmpty() -> (if (local) listOf(null) else emptyList<ProxyEntry?>()) + proxies
+            local || !hasText -> listOf(null)
+            else -> emptyList()
+        }
 }
 
 object Proxies {
@@ -63,7 +74,7 @@ object Proxies {
                 errors.add("line ${index + 1}: ${e.message}")
             }
         }
-        return ProxyParseResult(proxies, errors, local)
+        return ProxyParseResult(proxies, errors, local, text.isNotBlank())
     }
 
     fun parseLine(line: String): ProxyEntry {
@@ -177,7 +188,20 @@ object Proxies {
 
     /**
      * Names the way a login goes out: the proxy's rule, or [DIRECT]. Used in logs and
-     * for route rests after a failure; never holds credentials.
+     * for the route field sent to the helper; never holds credentials.
      */
     fun routeOf(proxy: ProxyEntry?): String = proxy?.rule ?: DIRECT
+
+    /**
+     * The key for all state that belongs to one exit: [DIRECT], or the rule with the
+     * username and password, because two proxies on the same host:port with different
+     * credentials are different exits. Never show it in a log or a message.
+     */
+    fun routeKey(proxy: ProxyEntry?): String =
+        if (proxy == null) {
+            DIRECT
+        } else {
+            // The lengths keep the key unambiguous when a credential holds the separator.
+            "${proxy.rule}|${proxy.username.length}:${proxy.username}|${proxy.password.length}:${proxy.password}"
+        }
 }
