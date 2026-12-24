@@ -87,7 +87,7 @@ test('acceptLanguage builds a coherent header and does not repeat a bare languag
 test('pacScript sends only the login hosts through the proxy', () => {
   const pac = pacScript(parseLine('https://user:secret@[::1]:443'));
   assert.ok(pac.includes('"HTTPS [::1]:443"'));
-  assert.ok(pac.includes('"access.pokemon.com"'));
+  assert.ok(pac.includes('".pokemon.com"'));
   assert.ok(!pac.includes('secret'));
   // The script works as Chrome runs it.
   const FindProxyForURL = new Function(`${pac}; return FindProxyForURL;`)();
@@ -99,11 +99,11 @@ test('pacScript sends only the login hosts through the proxy', () => {
 test('pacScript covers every login host and no similar host', () => {
   const FindProxyForURL = new Function(`${pacScript(parseLine('http://h:8080'))}; return FindProxyForURL;`)();
   const through = (host) => FindProxyForURL(`https://${host}/login`, host);
-  for (const host of ['access.pokemon.com', 'www.pokemongolive.com',
+  for (const host of ['access.pokemon.com', 'static.pokemon.com', 'www.pokemon.com', 'pokemon.com', 'www.pokemongolive.com',
     'hcaptcha.com', 'api.hcaptcha.com', 'newassets.hcaptcha.com', 'a.b.hcaptcha.com']) {
     assert.strictEqual(through(host), 'PROXY h:8080', host);
   }
-  for (const host of ['evilhcaptcha.com', 'hcaptcha.com.evil.test', 'www.pokemon.com',
+  for (const host of ['evilhcaptcha.com', 'hcaptcha.com.evil.test', 'evilpokemon.com', 'pokemon.com.evil.test',
     'pokemongolive.com', 'example.com']) {
     assert.strictEqual(through(host), 'DIRECT', host);
   }
@@ -129,7 +129,7 @@ test('routeKey keeps two exits on one host:port apart; routeOf carries no creden
 
 test('the same host list feeds the PAC script and the listener filters', () => {
   assert.deepStrictEqual(loginHostPatterns(), [
-    'https://access.pokemon.com/*', 'https://www.pokemongolive.com/*', 'https://*.hcaptcha.com/*',
+    'https://*.pokemon.com/*', 'https://www.pokemongolive.com/*', 'https://*.hcaptcha.com/*',
   ]);
 });
 
@@ -143,7 +143,7 @@ test('manifest host permissions cover every login host', () => {
     const domain = allowed.slice(2);
     return host === domain || host.endsWith(`.${domain}`);
   });
-  for (const host of ['access.pokemon.com', 'www.pokemongolive.com', 'hcaptcha.com', 'api.hcaptcha.com']) {
+  for (const host of ['access.pokemon.com', 'static.pokemon.com', 'www.pokemon.com', 'pokemon.com', 'www.pokemongolive.com', 'hcaptcha.com', 'api.hcaptcha.com']) {
     assert.ok(coversHost(host), `manifest.json must allow ${host}`);
   }
 });

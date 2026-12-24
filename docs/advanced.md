@@ -98,7 +98,7 @@ rests.
 
 ## Proxies: technical details
 
-- Three sites go through the proxy: the PTC login site (`access.pokemon.com`), the page
+- These sites go through the proxy: all `pokemon.com` sites, the page
   that PTC opens after a good login (`www.pokemongolive.com`) and the hCaptcha page.
   The extension does not look up the IP address or the timezone of the proxy.
 - During a login through a proxy, the extension sets the WebRTC policy of the browser to

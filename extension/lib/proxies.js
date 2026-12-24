@@ -9,7 +9,7 @@
 
   // Every host of one login: the PTC login page, the code redirect page, and hCaptcha.
   // A '*.' host means the domain itself and each subdomain.
-  const LOGIN_HOSTS = ['access.pokemon.com', 'www.pokemongolive.com', '*.hcaptcha.com'];
+  const LOGIN_HOSTS = ['*.pokemon.com', 'www.pokemongolive.com', '*.hcaptcha.com'];
 
   // The same hosts as match patterns for the urls filters; a wildcard covers the bare domain.
   function loginHostPatterns() {

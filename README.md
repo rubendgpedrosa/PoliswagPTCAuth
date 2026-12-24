@@ -411,9 +411,10 @@ helper, the extension uses the browser's own connection.
    [Settings](#settings)). In Docker, mount the file into the container.
 
 The helper sends the list to the extension when the extension connects, and again
-when the file changes. Each login uses the next proxy on the list. The PTC login
-site, the page that PTC opens after a good login (`www.pokemongolive.com`) and the
-hCaptcha page go through the proxy. The rest of the browser keeps its own connection.
+when the file changes. Each login uses the next proxy on the list. All
+`pokemon.com` sites, the page that PTC opens after a good login
+(`www.pokemongolive.com`) and the hCaptcha page go through the proxy. The rest of the
+browser keeps its own connection.
 In Chrome, Edge and Brave the proxy setting applies to all tabs, because these
 browsers have one proxy setting for the whole browser.
 
