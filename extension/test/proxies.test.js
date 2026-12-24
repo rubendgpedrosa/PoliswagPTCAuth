@@ -52,6 +52,16 @@ test('a list without a valid proxy gives no route unless it is blank or holds LO
   assert.deepStrictEqual(parseList('# a\n').proxies, []);
 });
 
+test('oneUserPerAddress keeps the first user of a host:port and reports the others', () => {
+  const text = 'a:one@h:1\nb:two@h:1\nh:1\na:one@h:1\nb:two@h:2\nhttps://b:two@h:1';
+  const list = parseList(text, { oneUserPerAddress: true });
+  assert.deepStrictEqual(list.proxies.map((p) => `${routeOf(p)} ${p.username}`),
+    ['http://h:1 a', 'http://h:1 a', 'http://h:2 b', 'https://h:1 b']);
+  assert.deepStrictEqual(list.errors.map((e) => e.split(':')[0]), ['line 2', 'line 3']);
+  assert.ok(!/one|two/.test(list.errors.join()), 'an error never shows a password');
+  assert.strictEqual(parseList(text).proxies.length, 6);
+});
+
 test('label never shows the password', () => {
   assert.strictEqual(label(parseLine('user:secret@host:8080')), 'proxy http host:8080');
   assert.strictEqual(label(null), "the browser's own connection");

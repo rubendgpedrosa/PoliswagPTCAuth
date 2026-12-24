@@ -1240,7 +1240,7 @@ function setProxyList(text) {
   // The helper sends the list again on each connect: keep the rotation if it is the same.
   if (text === proxyListText) return;
   proxyListText = text;
-  proxyList = proxies.parseList(text);
+  proxyList = proxies.parseList(text, { oneUserPerAddress: true });
   proxyIndex = 0;
   if (warmPlanner) warmPlanner.clear();
   if (warming) cancelWarming('proxy list changed');
@@ -1420,19 +1420,33 @@ if (PER_TAB_PROXY) {
     },
     { urls: proxies.loginHostPatterns() },
   );
-} else if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
-  // Chrome asks for the proxy's password here; the PAC script cannot carry it.
-  chrome.webRequest.onAuthRequired.addListener((details, callback) => {
-    if (details.isProxy && chromeRoute && chromeRoute.username) {
-      callback({ authCredentials: { username: chromeRoute.username, password: chromeRoute.password } });
-    } else {
-      callback({});
-    }
-  }, { urls: proxies.loginHostPatterns() }, ['asyncBlocking']);
+} else {
   // The setting stays after the tab closes; give the PTC site its own connection back.
   window.addEventListener('pagehide', () => {
     if (chromeRoute) chrome.proxy.settings.clear({ scope: 'regular' });
   });
+}
+const proxyAuthAnswered = new Set(); // request IDs of this login that got the proxy's password
+if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
+  // The browser asks for the proxy's password here. Chrome's PAC script cannot carry it,
+  // and Firefox does not send proxyAuthorizationHeader to an http:// proxy.
+  try {
+    chrome.webRequest.onAuthRequired.addListener((details, callback) => {
+      const route = PER_TAB_PROXY ? tabRoutes.get(details.tabId) : chromeRoute;
+      if (details.isProxy && proxyAuthAnswered.has(details.requestId)) {
+        // The proxy refused this password. Firefox would ask again without end.
+        callback({ cancel: true });
+      } else if (details.isProxy && route && route.username) {
+        proxyAuthAnswered.add(details.requestId);
+        callback({ authCredentials: { username: route.username, password: route.password } });
+      } else {
+        callback({});
+      }
+    }, { urls: proxies.loginHostPatterns() }, ['asyncBlocking']);
+  } catch (err) {
+    // Firefox before 126 refuses this listener; an exception here would stop the whole page.
+    log(`proxies with a password do not work in this browser version: ${err && err.message ? err.message : err}`);
+  }
 }
 let ws = null;
 let replaced = false;
@@ -1786,6 +1800,7 @@ async function startJob(job) {
   render();
 
   // Apply the route chosen before the tab opened: a proxy login must never run without it.
+  proxyAuthAnswered.clear();
   try {
     if (PER_TAB_PROXY) {
       if (route) tabRoutes.set(tab.id, route);

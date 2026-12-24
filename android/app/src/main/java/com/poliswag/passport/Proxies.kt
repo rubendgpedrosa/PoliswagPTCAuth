@@ -69,7 +69,13 @@ object Proxies {
                 return@forEachIndexed
             }
             try {
-                proxies.add(parseLine(line))
+                val proxy = parseLine(line)
+                // WebView keeps the first user of a host:port and sends it for all others too,
+                // so a second user there would leave through the first user's exit.
+                require(proxies.none { it.rule == proxy.rule && routeKey(it) != routeKey(proxy) }) {
+                    "this host:port is already on the list with a different user or password; only the first is used"
+                }
+                proxies.add(proxy)
             } catch (e: IllegalArgumentException) {
                 errors.add("line ${index + 1}: ${e.message}")
             }

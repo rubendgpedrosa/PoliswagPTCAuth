@@ -177,6 +177,10 @@ user-session-{session}:pass@host:port
   `user-sessid-{session}:pass@host:port`). Put it without `ROTATING` so a failed
   route rests normally. Check your provider's sticky-session format; if it uses a
   separate sticky endpoint/port instead, enter that endpoint directly.
+- Use each `host:port` with one user only. Android keeps the first user of an address
+  and sends it for all other users too. Thus the app uses only the first line, and it
+  shows an error for each other line. If you change the user of an address, stop the
+  app fully and start it again.
 - The app does not look up the IP address or the timezone of the proxy.
 - To give the login page the timezone of the proxy, add `TZ=` to the line. Example:
   `host:port TZ=Europe/Lisbon`. Without it, the page uses the timezone of the phone.

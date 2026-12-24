@@ -118,7 +118,9 @@
   // Blank lines and # comments are skipped. LOCAL is the browser's own connection, as
   // one more route. A list with no valid proxy gives no route at all, unless it holds
   // LOCAL or is blank. A login then refuses to run.
-  function parseList(text) {
+  // oneUserPerAddress: a browser keeps the first user of a host:port and sends it for all
+  // others too, so a second user there would leave through the first user's exit.
+  function parseList(text, { oneUserPerAddress = false } = {}) {
     const proxies = [];
     const errors = [];
     let local = false;
@@ -130,7 +132,12 @@
         return;
       }
       try {
-        proxies.push(parseLine(line));
+        const proxy = parseLine(line);
+        if (oneUserPerAddress
+            && proxies.some((p) => routeOf(p) === routeOf(proxy) && routeKey(p) !== routeKey(proxy))) {
+          throw new Error('this host:port is already on the list with a different user or password; only the first is used');
+        }
+        proxies.push(proxy);
       } catch (err) {
         errors.push(`line ${index + 1}: ${err.message}`);
       }
