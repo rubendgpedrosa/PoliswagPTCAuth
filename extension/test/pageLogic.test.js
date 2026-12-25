@@ -189,8 +189,8 @@ test('Imperva resource URLs must stay on the PTC login origin and exact resource
     'https://access.pokemon.com/_Incapsula_Resource?SWCGHOEL=abc&x=1',
   );
   assert.strictEqual(
-    pageLogic.isImpervaResourceUrl('https://access.pokemon.com/_incapsula_resource', 'https://access.pokemon.com/'),
-    true,
+    pageLogic.normalizeImpervaResourceUrl('https://access.pokemon.com/_incapsula_resource', 'https://access.pokemon.com/'),
+    'https://access.pokemon.com/_incapsula_resource',
   );
   for (const bad of [
     'http://access.pokemon.com/_Incapsula_Resource',
@@ -200,7 +200,7 @@ test('Imperva resource URLs must stay on the PTC login origin and exact resource
     '/_Incapsula_Resource/../../other',
     '',
   ]) {
-    assert.strictEqual(pageLogic.isImpervaResourceUrl(bad, 'https://access.pokemon.com/'), false, bad);
+    assert.strictEqual(pageLogic.normalizeImpervaResourceUrl(bad, 'https://access.pokemon.com/'), '', bad);
   }
 });
 

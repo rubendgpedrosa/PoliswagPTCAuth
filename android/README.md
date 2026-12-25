@@ -89,9 +89,9 @@ go through the phone's own connection.
 - **Browser check.** When a job starts, the event log names the Android System
   WebView version and whether the page looks like Chrome (User-Agent, Client Hints,
   `navigator.webdriver`, visible automation names, page visibility, screen/window
-  geometry, page vs Web Worker navigator/locale/timezone, and the expected proxy
-  timezone). Warnings there point to the cause of bot-check trouble. If the WebView
-  is too old, the log says to update **Android System WebView** from the Play Store.
+  geometry, and the expected proxy timezone). Warnings there point to the cause of
+  bot-check trouble. If the WebView is too old, the log says to update **Android
+  System WebView** from the Play Store.
 - **Browser stealth check.** In **Settings → Device setup → Browser stealth check**
   you can run the same page script, WebView spoofing and native tap/typing path
   against a local test page. It prints the UA / Client Hints, `window.chrome`,

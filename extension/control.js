@@ -196,7 +196,6 @@ const pendingResults = [];
 const startingJobs = new Set();
 const cancelledBeforeStart = new Set();
 
-const SITE_ORIGIN = 'https://access.pokemon.com';
 const SITE_ORIGINS = [
   'https://access.pokemon.com',
   'https://www.pokemon.com',
@@ -2522,6 +2521,18 @@ function reconnectNow() {
   connect();
 }
 
+// The logins and the proxy list belong to the old helper: a new one must not get them.
+function leaveHelper() {
+  const ids = [...[...waitingJobs, ...tabJobs.values()].map((job) => job.id), ...startingJobs];
+  log(`the Helper URL changed: ${ids.length} login(s) of the old helper stopped`);
+  for (const id of ids) cancelJob(id, 'CANCELLED');
+  proxyListText = null;
+  proxyList = null;
+  proxyIndex = 0;
+  if (warmPlanner) warmPlanner.clear();
+  cancelWarming('the Helper URL changed');
+}
+
 function applySettings(stored) {
   settings.helperUrl = typeof stored.helperUrl === 'string' ? stored.helperUrl : '';
   settings.workerToken = typeof stored.workerToken === 'string' ? stored.workerToken : '';
@@ -2577,6 +2588,7 @@ helperFormEl.addEventListener('submit', async (ev) => {
     log(`could not save helper settings: ${err && err.message ? err.message : err}`);
     return;
   }
+  if (normalized.wsUrl !== helper.wsUrl) leaveHelper();
   applySettings({
     ...next,
     trustedInput: settings.trustedInput,

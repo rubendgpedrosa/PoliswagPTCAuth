@@ -808,40 +808,7 @@ class WebViewJobRunner(
             warnings.add("window.screenY is not 0")
         }
         val pageTimezone = msg.optString("timezone", "")
-        val pageLanguage = msg.optString("language", "")
         val pageLocale = msg.optString("locale", "")
-        val worker = msg.optJSONObject("worker")
-        if (worker != null) {
-            val pagePlatform = msg.optString("navigatorPlatform", "")
-            val workerUa = worker.optString("ua", "")
-            if (workerUa.isNotEmpty() && workerUa != ua) warnings.add("Web Worker userAgent differs from the page")
-            val workerPlatform = worker.optString("platform", "")
-            if (workerPlatform.isNotEmpty() && pagePlatform.isNotEmpty() && workerPlatform != pagePlatform) {
-                warnings.add("Web Worker platform differs from the page")
-            }
-            if (worker.has("hardwareConcurrency") &&
-                worker.optInt("hardwareConcurrency", 0) != msg.optInt("hardwareConcurrency", 0)) {
-                warnings.add("Web Worker hardwareConcurrency differs from the page")
-            }
-            val workerLanguage = worker.optString("language", "")
-            if (workerLanguage.isNotEmpty() && pageLanguage.isNotEmpty() &&
-                !workerLanguage.equals(pageLanguage, ignoreCase = true)) {
-                warnings.add("Web Worker language differs from the page")
-            }
-            val workerLanguages = worker.optJSONArray("languages")
-                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList()
-            if (workerLanguages.isNotEmpty() && workerLanguages != languages) {
-                warnings.add("Web Worker languages differ from the page")
-            }
-            val workerTimezone = worker.optString("timezone", "")
-            if (workerTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && workerTimezone != pageTimezone) {
-                warnings.add("Web Worker timezone differs from the page")
-            }
-            val workerLocale = worker.optString("locale", "")
-            if (workerLocale.isNotEmpty() && pageLocale.isNotEmpty() && workerLocale != pageLocale) {
-                warnings.add("Web Worker Intl locale differs from the page")
-            }
-        }
         if (expectedTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && pageTimezone != expectedTimezone) {
             warnings.add("timezone $pageTimezone differs from the expected route timezone $expectedTimezone")
         }

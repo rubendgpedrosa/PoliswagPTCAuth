@@ -190,7 +190,6 @@
         fullBrands,
         mobile: uaData && typeof uaData.mobile === 'boolean' ? uaData.mobile : null,
         platform: (uaData && uaData.platform) || '',
-        navigatorPlatform: navigator.platform || '',
         model: (high && high.model) || '',
         platformVersion: (high && high.platformVersion) || '',
         architecture: (high && high.architecture) || '',

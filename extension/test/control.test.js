@@ -29,12 +29,29 @@ function stub(real = {}) {
 
 function loadControl() {
   const commands = [];
+  const sockets = [];
+  const elements = {};
   let onCompleted = null;
   const context = vm.createContext({
-    console, URL, crypto, setTimeout, clearTimeout,
+    console, URL, crypto, setTimeout, clearTimeout, AbortController,
+    fetch: async () => ({ ok: false }),
+    WebSocket: class {
+      static OPEN = 1;
+      constructor(url) { this.url = url; this.readyState = 1; this.sent = []; sockets.push(this); }
+      send(text) { this.sent.push(JSON.parse(text)); }
+      close() {}
+    },
     setInterval: () => 0,
     navigator: { userAgent: 'Chrome/158.0.0.0' },
-    document: stub(),
+    document: stub({
+      getElementById: (id) => {
+        if (!elements[id]) {
+          const on = {};
+          elements[id] = stub({ on, addEventListener: (type, listener) => { on[type] = listener; } });
+        }
+        return elements[id];
+      },
+    }),
     addEventListener() {},
     chrome: stub({
       debugger: stub({
@@ -50,7 +67,7 @@ function loadControl() {
   for (const [, file] of read('control.html').matchAll(/<script src="([^"]+)"/g)) {
     vm.runInContext(read(file), context, { filename: file });
   }
-  return { context, commands, onCompleted: (details) => onCompleted(details) };
+  return { context, commands, sockets, elements, onCompleted: (details) => onCompleted(details) };
 }
 
 test('a 403 ends the login only when it is the page itself', () => {
@@ -80,6 +97,25 @@ test('a LANG= hint sets the header and navigator.languages together', async () =
   assert.strictEqual(ua.params.acceptLanguage, 'pt-PT,pt'); // Chrome adds the q values
   assert.strictEqual(ua.params.userAgent, ''); // keeps the browser's own
 });
+
+for (const moved of [false, true]) {
+  test(`a saved helper URL that ${moved ? 'changed stops the logins and drops the proxies' : 'did not change keeps the logins and the proxies'}`, async () => {
+    const { context, sockets, elements } = loadControl();
+    const run = (code) => vm.runInContext(code, context);
+    run('applySettings({ helperUrl: "ws://old:5090" }); connect(); setProxyList("h:1");'
+      + 'tabJobs.set(7, { id: "open", username: "u", startedAt: 0, route: null });');
+    run('startingJobs.add("starting"); waitingJobs.push({ id: "waiting", username: "u" });');
+    elements.helperUrlInput.value = moved ? 'ws://new:5090' : 'http://old:5090/ws';
+    elements.workerTokenInput.value = '';
+    await elements.helperForm.on.submit({ preventDefault() {} });
+    assert.strictEqual(sockets.length, 2);
+    assert.strictEqual(run('waitingJobs.length'), moved ? 0 : 1);
+    assert.strictEqual(run('cancelledBeforeStart.has("starting")'), moved);
+    assert.strictEqual(run('usingProxies()'), !moved);
+    run('finishJob(7, { status: "SUCCESS", login_code: "CODE" })');
+    assert.deepStrictEqual(sockets[1].sent.map((m) => m.login_code), moved ? [] : ['CODE']);
+  });
+}
 
 for (const leaving of [false, true]) {
   test(`the login form is ${leaving ? 'not sent again while the page is leaving' : 'sent again after a dead click'}`, async () => {

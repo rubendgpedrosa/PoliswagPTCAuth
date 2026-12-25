@@ -170,10 +170,6 @@
     return parsed.href;
   }
 
-  function isImpervaResourceUrl(rawUrl, baseUrl) {
-    return normalizeImpervaResourceUrl(rawUrl, baseUrl) !== '';
-  }
-
   // Finds the first same-origin /_Incapsula_Resource reference in page HTML (for
   // example a script src or an inline string). Returns the absolute URL or ''.
   function findImpervaResource(html, baseUrl) {
@@ -287,7 +283,7 @@
   const api = {
     extractLoginCode, classifyPage, createStuckDetector, isLoadFailure, isHCaptchaRequest, describePage,
     parseImpervaError, isPtcRefusal, isRetryableImpervaError,
-    normalizeImpervaResourceUrl, isImpervaResourceUrl, findImpervaResource,
+    normalizeImpervaResourceUrl, findImpervaResource,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.pageLogic = api;

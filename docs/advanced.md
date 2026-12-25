@@ -123,7 +123,6 @@ values that the browser sends with the values that the page sees:
 - the language and the `Accept-Language` header
 - the timezone
 - the window and screen size
-- the values in a Web Worker
 
 The log also shows which input type the login used. For a failed login, the log has a
 short summary of the page. The summary never contains the values of the fields.
