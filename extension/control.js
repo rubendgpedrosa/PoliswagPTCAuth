@@ -666,7 +666,7 @@ async function ensureDebugger(tabId) {
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     debuggerTabs.add(tabId);
-    // Only Input/Emulation/Network and the Page init-script command are sent to the
+    // Only Input/Emulation and the Page init-script commands are sent to the
     // debugger. Never enable Runtime or Console: those CDP domains are the leak
     // modern anti-bot checks probe for (Error.prepareStackTrace / stack timing).
     log(`debugger attached to the login tab${settings.osInput ? ' for route emulation/storage' : ' for trusted input'}`);
@@ -695,7 +695,7 @@ function releaseDebugger(tabId) {
 }
 
 // Apply optional per-proxy geo hints to the login tab before it navigates:
-// JS timezone/locale, the Accept-Language request header, and the saved Imperva
+// JS timezone/locale, the page and Accept-Language language, and the saved Imperva
 // reese84 localStorage token. Chrome/Edge only.
 async function applyRouteEmulation(tabId, route, jobId, storage) {
   const storageValues = impervaCookies.pickStorage(storage);
@@ -720,6 +720,8 @@ async function applyRouteEmulation(tabId, route, jobId, storage) {
       .join('');
     const source = `(function(){try{if(location.hostname==="access.pokemon.com"){${writes}}}catch(e){}})();`;
     try {
+      // Without Page.enable Chrome accepts the script and never runs it.
+      await chrome.debugger.sendCommand({ tabId }, 'Page.enable');
       await chrome.debugger.sendCommand({ tabId }, 'Page.addScriptToEvaluateOnNewDocument', { source });
       applied.push(`storage=${Object.keys(storageValues).join(',')}`);
     } catch (err) {
@@ -746,14 +748,15 @@ async function applyRouteEmulation(tabId, route, jobId, storage) {
       log(`job ${shortId(jobId)} — could not set locale ${route.locale}: ${err && err.message ? err.message : err}`);
     }
     try {
-      const acceptLanguage = proxies.acceptLanguage(route.locale);
-      await chrome.debugger.sendCommand({ tabId }, 'Network.setExtraHTTPHeaders', {
-        headers: {
-          'Accept-Language': acceptLanguage,
-        },
+      // Sets the Accept-Language header and navigator.languages. The empty userAgent keeps
+      // the browser's own, and Chrome adds the q values itself.
+      await chrome.debugger.sendCommand({ tabId }, 'Emulation.setUserAgentOverride', {
+        userAgent: '',
+        acceptLanguage: proxies.acceptLanguage(route.locale).replace(/;q=[^,]*/g, ''),
       });
+      applied.push(`language=${route.locale}`);
     } catch (err) {
-      log(`job ${shortId(jobId)} — could not set Accept-Language header: ${err && err.message ? err.message : err}`);
+      log(`job ${shortId(jobId)} — could not set the page language: ${err && err.message ? err.message : err}`);
     }
   }
   if (applied.length > 0) {
@@ -2261,7 +2264,8 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
 // server timeout.
 if (chrome.webRequest && chrome.webRequest.onCompleted) {
   chrome.webRequest.onCompleted.addListener((details) => {
-    if (details.frameId !== 0 || !tabJobs.has(details.tabId)) return;
+    // Not frameId 0: that is also every request that the page's own scripts make.
+    if (details.type !== 'main_frame' || !tabJobs.has(details.tabId)) return;
     if (details.statusCode === 403 || details.statusCode === 429 || details.statusCode === 503) {
       const blockedTab = details.tabId;
       const code = details.statusCode;

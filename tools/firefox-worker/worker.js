@@ -172,6 +172,7 @@ let reconnectDelay = helperUrl.BACKOFF_MIN_MS;
 let stopped = false;
 let currentJob = null;
 const jobQueue = [];
+const pendingResults = []; // results that could not be sent; the helper waits 30 s for them
 
 let proxyList = config.proxyOverride ? proxies.parseList(config.proxyOverride) : null;
 let proxyIndex = 0;
@@ -243,7 +244,7 @@ function sendResult(job, result, engine) {
   noteRouteOutcome(job.route, result);
   log(`job ${shortId(job.id)} ${job.username} -> ${result.status}`
     + (result.reason ? ` (${result.reason})` : ''));
-  wsSend(payload);
+  if (!wsSend(payload)) pendingResults.push(payload);
   if (currentJob === job) currentJob = null;
 }
 
@@ -314,6 +315,7 @@ function connect() {
       trusted_input: true,
       manual_login: false,
     });
+    while (pendingResults.length > 0 && wsSend(pendingResults[0])) pendingResults.shift();
   });
 
   sock.addEventListener('message', (event) => {

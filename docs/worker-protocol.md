@@ -83,7 +83,10 @@ line must refuse the login, and must not use its own connection. If a worker can
 two users of one `host:port` apart, it must use only the first one. The list can hold
 proxy passwords: it goes only to workers that gave the token.
 Optional trailing hints `TZ=<IANA timezone>` and `LANG=<locale>` may follow a proxy
-line; the extension uses them for CDP timezone/locale/Accept-Language emulation.
+line. In Chrome the extension uses `TZ` for the page timezone, and `LANG` for the
+`Accept-Language` header and `navigator.languages`. Current Chrome versions do not let an
+extension change the `Intl` locale or the language of a Web Worker: these keep the
+language of the browser.
 Android workers also replace `{session}` in a proxy username/password with a stable
 per-worker, per-route token for provider sticky-session syntax.
 

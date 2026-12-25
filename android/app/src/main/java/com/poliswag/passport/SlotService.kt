@@ -148,7 +148,9 @@ object SlotMessages {
     private const val KEY_PROXY_PORT = "proxy_port"
     private const val KEY_PROXY_USER = "proxy_user"
     private const val KEY_PROXY_PASS = "proxy_pass"
+    private const val KEY_PROXY_ROTATING = "proxy_rotating"
     private const val KEY_PROXY_TIMEZONE = "proxy_timezone"
+    private const val KEY_PROXY_LOCALE = "proxy_locale"
     private const val KEY_STATUS = "status"
     private const val KEY_LOGIN_CODE = "login_code"
     private const val KEY_REASON = "reason"
@@ -187,7 +189,9 @@ object SlotMessages {
             putInt(KEY_PROXY_PORT, proxy.port)
             putString(KEY_PROXY_USER, proxy.username)
             putString(KEY_PROXY_PASS, proxy.password)
+            putBoolean(KEY_PROXY_ROTATING, proxy.rotating)
             putString(KEY_PROXY_TIMEZONE, proxy.timezone)
+            putString(KEY_PROXY_LOCALE, proxy.locale)
         }
     }
 
@@ -214,7 +218,9 @@ object SlotMessages {
             port = data.getInt(KEY_PROXY_PORT),
             username = data.getString(KEY_PROXY_USER) ?: "",
             password = data.getString(KEY_PROXY_PASS) ?: "",
-            timezone = data.getString(KEY_PROXY_TIMEZONE) ?: ""
+            rotating = data.getBoolean(KEY_PROXY_ROTATING),
+            timezone = data.getString(KEY_PROXY_TIMEZONE) ?: "",
+            locale = data.getString(KEY_PROXY_LOCALE) ?: ""
         )
     }
 

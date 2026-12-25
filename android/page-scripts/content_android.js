@@ -21,7 +21,7 @@
   let consentClicked = false;
   let consentRetryTimer = null;
   let consentRetries = 0;
-  // The page is already on its way out: a second Allow would send the form again.
+  // The page is already on its way out: a second click would send the form again.
   let leaving = false;
   window.addEventListener('beforeunload', () => { leaving = true; });
   let challengeReported = false;
@@ -307,7 +307,7 @@
     if (submitRetryTimer !== null) clearTimeout(submitRetryTimer);
     submitRetryTimer = setTimeout(() => {
       submitRetryTimer = null;
-      if (done || manual || !loginSubmitted) return;
+      if (done || manual || leaving || !loginSubmitted) return;
       if (!document.querySelector('input[name="password"], input[type="password"]')) return;
       if (submitButtonBusy()) return;
       if (submitAttempts >= 2) return;
