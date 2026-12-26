@@ -203,6 +203,18 @@ test('fillLoginForm taps each field first, types both, taps submit', async () =>
   assert.strictEqual(T(button).at(-1), 'click');
 });
 
+test('a second fillLoginForm does not add its text to the first one', async () => {
+  const email = fakeEl();
+  const password = fakeEl();
+  const doc = fakeDoc({ [EMAIL_SEL]: email, [PW_SEL]: password, [SUBMIT_SEL]: fakeEl('button') });
+  password._form = doc;
+  await sim.fillLoginForm(doc, 'user', 's3cret!', desktop);
+  password.value = 's3cr'; // a first attempt that stopped halfway
+  assert.strictEqual(await sim.fillLoginForm(doc, 'user', 's3cret!', desktop), true);
+  assert.strictEqual(email.value, 'user');
+  assert.strictEqual(password.value, 's3cret!');
+});
+
 test('fillLoginForm falls back to requestSubmit when there is no button', async () => {
   const email = fakeEl();
   const password = fakeEl();

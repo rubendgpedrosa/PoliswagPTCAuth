@@ -466,9 +466,19 @@ func isLoopbackHost(host string) bool {
 }
 
 func envBool(key string, fallback bool) bool {
-	v, err := strconv.ParseBool(os.Getenv(key))
-	if err != nil {
+	value := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch value {
+	case "":
 		return fallback
+	case "yes", "on":
+		return true
+	case "no", "off":
+		return false
+	}
+	v, err := strconv.ParseBool(value)
+	if err != nil {
+		// Off is the safe side: LOCAL_WORKERS lets workers connect without a token.
+		fmt.Fprintf(os.Stderr, "warning: %s=%q is not true or false; the helper uses false\n", key, value)
 	}
 	return v
 }

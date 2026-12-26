@@ -24,13 +24,6 @@ test('pickCookies keeps only bot-check cookies and preserves attributes', () => 
   assert.strictEqual(picked[0].secure, true);
 });
 
-test('pickFromHeader matches Android behavior', () => {
-  assert.deepStrictEqual(
-    ic.pickFromHeader('visid_incap_1=a; _csrf=x; incap_ses_2_1=b; reese84=r; ___utmvc=u; x-d-token=t'),
-    ['visid_incap_1=a', 'incap_ses_2_1=b', 'reese84=r', '___utmvc=u', 'x-d-token=t']
-  );
-});
-
 test('pickStorage keeps only the Imperva reese84 token', () => {
   assert.deepStrictEqual(ic.pickStorage(STORAGE), { reese84: 'stored-token' });
   assert.deepStrictEqual(ic.pickStorage({ reese84: '' }), {});

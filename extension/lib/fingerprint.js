@@ -105,36 +105,6 @@
       }
     }
 
-    // Values faked in the page or with some CDP overrides (notably locale) do not
-    // always reach Web Workers; compare the worker snapshot with the page.
-    const w = s.worker;
-    if (w && typeof w === 'object') {
-      if (w.ua && s.ua && w.ua !== s.ua) warnings.push('Web Worker userAgent differs from the page');
-      // s.platform is the Client-Hint platform ("Linux"/"Android"); the Worker sees
-      // navigator.platform ("Linux x86_64"/"Linux armv8l"). Compare like with like.
-      if (w.platform && s.navigatorPlatform && w.platform !== s.navigatorPlatform) {
-        warnings.push('Web Worker platform differs from the page');
-      }
-      if (typeof w.hardwareConcurrency === 'number' && typeof s.hardwareConcurrency === 'number'
-          && w.hardwareConcurrency !== s.hardwareConcurrency) {
-        warnings.push('Web Worker hardwareConcurrency differs from the page');
-      }
-      if (w.language && s.language
-          && String(w.language).toLowerCase() !== String(s.language).toLowerCase()) {
-        warnings.push('Web Worker language differs from the page');
-      }
-      if (Array.isArray(w.languages) && Array.isArray(s.languages)
-          && w.languages.join(',') !== s.languages.join(',')) {
-        warnings.push('Web Worker languages differ from the page');
-      }
-      if (w.timezone && s.timezone && w.timezone !== s.timezone) {
-        warnings.push('Web Worker timezone differs from the page');
-      }
-      if (w.locale && s.locale && w.locale !== s.locale) {
-        warnings.push('Web Worker Intl locale differs from the page');
-      }
-    }
-
     // Window/screen geometry catches CDP viewport overrides and the debugger infobar
     // changing the viewport height.
     const inner = s.inner;

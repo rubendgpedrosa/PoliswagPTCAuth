@@ -21,7 +21,7 @@
   let consentClicked = false;
   let consentRetryTimer = null;
   let consentRetries = 0;
-  // The page is already on its way out: a second Allow would send the form again.
+  // The page is already on its way out: a second click would send the form again.
   let leaving = false;
   window.addEventListener('beforeunload', () => { leaving = true; });
   let challengeReported = false;
@@ -58,58 +58,6 @@
       lastStorageReported = json;
       postToHost({ type: 'storage-state', ...storage });
     } catch {}
-  }
-
-  function collectWorkerFingerprint() {
-    return new Promise((resolve) => {
-      if (typeof Worker !== 'function' || typeof Blob !== 'function' || typeof URL === 'undefined') {
-        resolve(null);
-        return;
-      }
-      let settled = false;
-      const finish = (value) => {
-        if (settled) return;
-        settled = true;
-        resolve(value);
-      };
-      try {
-        const source = `self.onmessage = function () {
-          try {
-            var tz = '', loc = '';
-            try { var r = Intl.DateTimeFormat().resolvedOptions(); tz = r.timeZone || ''; loc = r.locale || ''; } catch (e) {}
-            self.postMessage({
-              ua: navigator.userAgent || '',
-              platform: navigator.platform || '',
-              language: navigator.language || '',
-              languages: Array.isArray(navigator.languages) ? Array.from(navigator.languages) : [],
-              hardwareConcurrency: typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : 0,
-              timezone: tz,
-              locale: loc
-            });
-          } catch (e) { self.postMessage(null); }
-        };`;
-        const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
-        const worker = new Worker(url);
-        const cleanup = () => {
-          try { worker.terminate(); } catch {}
-          try { URL.revokeObjectURL(url); } catch {}
-        };
-        const timer = setTimeout(() => { cleanup(); finish(null); }, 800);
-        worker.onmessage = (ev) => {
-          clearTimeout(timer);
-          cleanup();
-          finish(ev && ev.data ? ev.data : null);
-        };
-        worker.onerror = () => {
-          clearTimeout(timer);
-          cleanup();
-          finish(null);
-        };
-        worker.postMessage('probe');
-      } catch {
-        finish(null);
-      }
-    });
   }
 
   // -- Native input over WebMessage -------------------------------------------------
@@ -235,7 +183,6 @@
     const send = async (high) => {
       const fullBrands = high && Array.isArray(high.fullVersionList)
         ? high.fullVersionList.map((b) => b.brand).filter(Boolean) : [];
-      const worker = await collectWorkerFingerprint();
       postToHost({
         type: 'fingerprint',
         ua: navigator.userAgent,
@@ -243,7 +190,6 @@
         fullBrands,
         mobile: uaData && typeof uaData.mobile === 'boolean' ? uaData.mobile : null,
         platform: (uaData && uaData.platform) || '',
-        navigatorPlatform: navigator.platform || '',
         model: (high && high.model) || '',
         platformVersion: (high && high.platformVersion) || '',
         architecture: (high && high.architecture) || '',
@@ -282,7 +228,6 @@
         screenY: typeof window.screenY === 'number' ? window.screenY : null,
         visibility: document.visibilityState || '',
         focused: typeof document.hasFocus === 'function' ? document.hasFocus() : null,
-        worker,
       });
     };
     if (uaData && typeof uaData.getHighEntropyValues === 'function') {
@@ -361,7 +306,7 @@
     if (submitRetryTimer !== null) clearTimeout(submitRetryTimer);
     submitRetryTimer = setTimeout(() => {
       submitRetryTimer = null;
-      if (done || manual || !loginSubmitted) return;
+      if (done || manual || leaving || !loginSubmitted) return;
       if (!document.querySelector('input[name="password"], input[type="password"]')) return;
       if (submitButtonBusy()) return;
       if (submitAttempts >= 2) return;

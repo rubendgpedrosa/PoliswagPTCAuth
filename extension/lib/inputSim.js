@@ -450,9 +450,15 @@
       }
       typeChar(el, ch, d);
     };
+    // A second attempt finds the text of the first one still in the field.
+    if (el.value === String(text)) return true;
+    if (el.value) {
+      setNativeValue(el, '');
+      inputEvent(el, 'deleteContentBackward', null);
+    }
     // As in PoliSpawn: know what the field must hold, and check it. A native
     // backspace that never lands would otherwise leave the typo in the field.
-    let expected = el.value || '';
+    let expected = '';
     const del = async () => {
       if (viaNative) {
         await d.native.backspace();

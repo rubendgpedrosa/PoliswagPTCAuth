@@ -6,16 +6,6 @@
 
   const SCHEMES = ['http', 'https', 'socks5'];
   const ROTATING = /^rotating\s+/i;
-  const GEO_LOOKUP_HOSTS = ['ipwho.is', 'ipinfo.io'];
-  const COUNTRY_LOCALES = {
-    US: 'en-US', CA: 'en-CA', GB: 'en-GB', IE: 'en-IE', AU: 'en-AU', NZ: 'en-NZ', ZA: 'en-ZA', IN: 'en-IN', SG: 'en-SG',
-    DE: 'de-DE', AT: 'de-AT', CH: 'de-CH', FR: 'fr-FR', BE: 'fr-BE', LU: 'fr-LU', ES: 'es-ES', PT: 'pt-PT', BR: 'pt-BR',
-    IT: 'it-IT', NL: 'nl-NL', PL: 'pl-PL', SE: 'sv-SE', NO: 'nb-NO', DK: 'da-DK', FI: 'fi-FI', CZ: 'cs-CZ', GR: 'el-GR',
-    TR: 'tr-TR', RU: 'ru-RU', UA: 'uk-UA', JP: 'ja-JP', KR: 'ko-KR', CN: 'zh-CN', TW: 'zh-TW', HK: 'zh-HK', TH: 'th-TH',
-    VN: 'vi-VN', ID: 'id-ID', MY: 'ms-MY', PH: 'en-PH', MX: 'es-MX', AR: 'es-AR', CL: 'es-CL', CO: 'es-CO', PE: 'es-PE',
-    AE: 'ar-AE', SA: 'ar-SA', IL: 'he-IL', EG: 'ar-EG', HU: 'hu-HU', RO: 'ro-RO', BG: 'bg-BG', HR: 'hr-HR', SK: 'sk-SK',
-    SI: 'sl-SI', LT: 'lt-LT', LV: 'lv-LV', EE: 'et-EE', IS: 'is-IS', MT: 'en-MT',
-  };
 
   // Every host of one login: the PTC login page, the code redirect page, and hCaptcha.
   // A '*.' host means the domain itself and each subdomain.
@@ -187,8 +177,7 @@
   }
 
   // Per-exit bot-check state also depends on the explicit TZ=/LANG= hints: changing
-  // a hint changes the browser environment that earned the cookies. Timezone/locale
-  // derived from the exit lookup are not hints and keep the same key.
+  // a hint changes the browser environment that earned the cookies.
   function stateKey(proxy) {
     if (!proxy) return 'direct';
     return JSON.stringify([
@@ -208,58 +197,12 @@
     return `${tag},${primary};q=0.9`;
   }
 
-  function isValidIp(value) {
-    if (typeof value !== 'string') return false;
-    const ip = value.trim();
-    if (!ip || ip.length > 45) return false;
-    if (ip.includes(':')) return /^[0-9a-fA-F:.]+$/.test(ip) && ip.includes(':');
-    const parts = ip.split('.');
-    return parts.length === 4 && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
-  }
-
-  // Parses an ipwho.is or ipinfo.io JSON response into the proxy's exit IP and
-  // timezone. Returns null for anything that is not a valid profile.
-  function parseGeoProfile(body) {
-    try {
-      const data = typeof body === 'string' ? JSON.parse(body) : body;
-      if (!data || typeof data !== 'object' || data.success === false) return null;
-      const ip = typeof data.ip === 'string' ? data.ip.trim() : '';
-      if (!isValidIp(ip)) return null;
-      let timezone = '';
-      if (typeof data.timezone === 'string') timezone = data.timezone;
-      else if (data.timezone && typeof data.timezone === 'object') timezone = data.timezone.id || '';
-      timezone = String(timezone || '').trim();
-      if (!timezone) return null;
-      try {
-        if (typeof Intl !== 'undefined' && Intl.DateTimeFormat) {
-          new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-        }
-      } catch {
-        return null;
-      }
-      const rawCountry = data.country_code || data.country || '';
-      const country = /^[A-Za-z]{2}$/.test(String(rawCountry).trim())
-        ? String(rawCountry).trim().toUpperCase()
-        : '';
-      const locale = country && COUNTRY_LOCALES[country] ? COUNTRY_LOCALES[country] : '';
-      const profile = { ip, timezone };
-      if (country) profile.country = country;
-      if (locale) profile.locale = locale;
-      return profile;
-    } catch {
-      return null;
-    }
-  }
-
-  // Chrome: a PAC script that sends only the login hosts (and optionally the geo-IP
-  // lookup hosts) through the proxy, so the rest of the browser keeps its own
-  // connection. Plain ES5: Chrome's PAC engine is limited.
-  function pacScript(proxy, options) {
+  // Chrome: a PAC script that sends only the login hosts through the proxy, so the rest
+  // of the browser keeps its own connection. Plain ES5: Chrome's PAC engine is limited.
+  function pacScript(proxy) {
     const kind = { http: 'PROXY', https: 'HTTPS', socks5: 'SOCKS5' }[proxy.scheme];
     const target = JSON.stringify(`${kind} ${hostPort(proxy)}`);
-    const hosts = LOGIN_HOSTS.slice();
-    if (options && options.geoLookup) hosts.push(...GEO_LOOKUP_HOSTS);
-    const test = hosts.map((host) => {
+    const test = LOGIN_HOSTS.map((host) => {
       if (!host.startsWith('*.')) return `host === ${JSON.stringify(host)}`;
       // The leading dot makes the bare domain match and evilhcaptcha.com not.
       return `("." + host).slice(-${host.length - 1}) === ${JSON.stringify(host.slice(1))}`;
@@ -282,7 +225,6 @@
   const api = {
     parseLine, parseList, label, routeOf, routeKey, stateKey, loginHostPatterns,
     acceptLanguage, pacScript, firefoxProxyInfo,
-    GEO_LOOKUP_HOSTS, isValidIp, parseGeoProfile, COUNTRY_LOCALES,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.proxies = api;

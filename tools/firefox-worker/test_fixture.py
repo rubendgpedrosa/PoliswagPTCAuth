@@ -7,6 +7,8 @@ WebSocket server, runs the worker headless, and checks the reported result.
 
 Two more cases run at the same time: PTC refuses the account with HTTP 403 (the
 proxy must rest), and a captcha before the login form with a --proxy override.
+The last case is the same refusal while the helper connection is down: the worker must
+send the result after it reconnects.
 """
 
 import asyncio
@@ -126,7 +128,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
         form = urllib.parse.parse_qs(raw)
         if path == "/login":
             state["login_posts"] += 1
-            if state["case"] == "refused":
+            if state["case"] == "dropped":
+                time.sleep(1)  # the helper closes the connection in this time
+            if state["case"] in ("refused", "dropped"):
                 raw = b"<html><body>Forbidden</body></html>"
                 self.send_response(403)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -181,14 +185,21 @@ async def run_test(case):
     async def helper_handler(websocket, _path=None):
         helper_list = "http://127.0.0.1:9" if case == "captcha-first" else ""
         await websocket.send(json.dumps({"type": "proxies", "proxies": helper_list}))
-        await websocket.send(json.dumps({
-            "type": "job",
-            "id": "fixture-job-1",
-            "username": EXPECTED_USER,
-            "password": EXPECTED_PASS,
-            "url": f"http://127.0.0.1:{http_port}/oauth2/auth?fixture=1",
-            "timeout_ms": 30000,
-        }))
+        helper_state["connections"] = helper_state.get("connections", 0) + 1
+        if helper_state["connections"] == 1:
+            await websocket.send(json.dumps({
+                "type": "job",
+                "id": "fixture-job-1",
+                "username": EXPECTED_USER,
+                "password": EXPECTED_PASS,
+                "url": f"http://127.0.0.1:{http_port}/oauth2/auth?fixture=1",
+                "timeout_ms": 30000,
+            }))
+            if case == "dropped":
+                while state["login_posts"] == 0:
+                    await asyncio.sleep(0.05)
+                await websocket.close()
+                return
         result = None
         challenge = False
         deadline = time.time() + 35
@@ -262,12 +273,13 @@ async def run_test(case):
         http_server.shutdown()
 
     result = helper_state.get("result")
-    if case == "refused":
+    if case in ("refused", "dropped"):
         ok = bool(
             result
             and result.get("status") == "ERROR"
             and result.get("reason", "").startswith("refused by PTC")
             and result.get("route_failed") is True
+            and helper_state["connections"] == (2 if case == "dropped" else 1)
         )
     else:
         ok = bool(
@@ -289,7 +301,8 @@ async def run_test(case):
 
 async def main():
     codes = await asyncio.gather(*(run_test(c) for c in ("success", "refused", "captcha-first")))
-    return max(codes)
+    # Not a fourth Firefox at the same time: a job has only 30 seconds.
+    return max(*codes, await run_test("dropped"))
 
 
 if __name__ == "__main__":

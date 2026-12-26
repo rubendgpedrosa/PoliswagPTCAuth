@@ -196,7 +196,6 @@ const pendingResults = [];
 const startingJobs = new Set();
 const cancelledBeforeStart = new Set();
 
-const SITE_ORIGIN = 'https://access.pokemon.com';
 const SITE_ORIGINS = [
   'https://access.pokemon.com',
   'https://www.pokemon.com',
@@ -666,7 +665,7 @@ async function ensureDebugger(tabId) {
   try {
     await chrome.debugger.attach({ tabId }, '1.3');
     debuggerTabs.add(tabId);
-    // Only Input/Emulation/Network and the Page init-script command are sent to the
+    // Only Input/Emulation and the Page init-script commands are sent to the
     // debugger. Never enable Runtime or Console: those CDP domains are the leak
     // modern anti-bot checks probe for (Error.prepareStackTrace / stack timing).
     log(`debugger attached to the login tab${settings.osInput ? ' for route emulation/storage' : ' for trusted input'}`);
@@ -695,7 +694,7 @@ function releaseDebugger(tabId) {
 }
 
 // Apply optional per-proxy geo hints to the login tab before it navigates:
-// JS timezone/locale, the Accept-Language request header, and the saved Imperva
+// JS timezone/locale, the page and Accept-Language language, and the saved Imperva
 // reese84 localStorage token. Chrome/Edge only.
 async function applyRouteEmulation(tabId, route, jobId, storage) {
   const storageValues = impervaCookies.pickStorage(storage);
@@ -720,6 +719,8 @@ async function applyRouteEmulation(tabId, route, jobId, storage) {
       .join('');
     const source = `(function(){try{if(location.hostname==="access.pokemon.com"){${writes}}}catch(e){}})();`;
     try {
+      // Without Page.enable Chrome accepts the script and never runs it.
+      await chrome.debugger.sendCommand({ tabId }, 'Page.enable');
       await chrome.debugger.sendCommand({ tabId }, 'Page.addScriptToEvaluateOnNewDocument', { source });
       applied.push(`storage=${Object.keys(storageValues).join(',')}`);
     } catch (err) {
@@ -746,14 +747,15 @@ async function applyRouteEmulation(tabId, route, jobId, storage) {
       log(`job ${shortId(jobId)} — could not set locale ${route.locale}: ${err && err.message ? err.message : err}`);
     }
     try {
-      const acceptLanguage = proxies.acceptLanguage(route.locale);
-      await chrome.debugger.sendCommand({ tabId }, 'Network.setExtraHTTPHeaders', {
-        headers: {
-          'Accept-Language': acceptLanguage,
-        },
+      // Sets the Accept-Language header and navigator.languages. The empty userAgent keeps
+      // the browser's own, and Chrome adds the q values itself.
+      await chrome.debugger.sendCommand({ tabId }, 'Emulation.setUserAgentOverride', {
+        userAgent: '',
+        acceptLanguage: proxies.acceptLanguage(route.locale).replace(/;q=[^,]*/g, ''),
       });
+      applied.push(`language=${route.locale}`);
     } catch (err) {
-      log(`job ${shortId(jobId)} — could not set Accept-Language header: ${err && err.message ? err.message : err}`);
+      log(`job ${shortId(jobId)} — could not set the page language: ${err && err.message ? err.message : err}`);
     }
   }
   if (applied.length > 0) {
@@ -1226,12 +1228,10 @@ function outcomeCategory(result) {
 }
 
 // Chrome: point the browser's proxy setting for the login hosts at the route.
-// The geo-IP lookup hosts ride the same PAC while a proxied login runs, so the
-// control tab can learn the exit timezone/IP without a second proxy setting.
 async function applyChromeProxy(route) {
   if (route) {
     await chrome.proxy.settings.set({
-      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route, { geoLookup: true }) } },
+      value: { mode: 'pac_script', pacScript: { data: proxies.pacScript(route) } },
       scope: 'regular',
     });
   } else {
@@ -1244,36 +1244,11 @@ async function applyChromeProxy(route) {
   chromeRoute = route;
 }
 
-const GEO_ENDPOINTS = ['https://ipwho.is/', 'https://ipinfo.io/json'];
-const GEO_CACHE_MS = 10 * 60_000;
-const geoCache = new Map(); // route key -> { profile, at }
-
-async function resolveRouteProfile(route) {
-  if (!route || route.rotating || PER_TAB_PROXY) return null;
-  const key = proxies.routeKey(route);
-  const now = Date.now();
-  const cached = geoCache.get(key);
-  if (cached && now - cached.at < GEO_CACHE_MS) return cached.profile;
-  for (const url of GEO_ENDPOINTS) {
-    try {
-      const res = await fetch(url, { cache: 'no-store' });
-      if (!res.ok) continue;
-      const profile = proxies.parseGeoProfile(await res.text());
-      if (profile) {
-        geoCache.set(key, { profile, at: now });
-        return profile;
-      }
-    } catch {}
-  }
-  return null;
-}
-
 function setProxyList(text) {
   // The helper sends the list again on each connect: keep the rotation if it is the same.
   if (text === proxyListText) return;
   proxyListText = text;
   proxyList = proxies.parseList(text, { oneUserPerAddress: true });
-  geoCache.clear();
   proxyIndex = 0;
   if (warmPlanner) warmPlanner.clear();
   if (warming) cancelWarming('proxy list changed');
@@ -1396,18 +1371,6 @@ async function maybeWarmNextRoute() {
       await enableWebRtcGuard();
       if (w.cancelled) return;
     }
-    if (usingProxies() && w.route && !w.route.rotating && !PER_TAB_PROXY) {
-      try {
-        const profile = await resolveRouteProfile(w.route);
-        if (profile) {
-          const next = { ...w.route };
-          if (!next.timezone) next.timezone = profile.timezone;
-          if (!next.locale && profile.locale) next.locale = profile.locale;
-          w.route = next;
-        }
-      } catch {}
-      if (w.cancelled) return;
-    }
     await applyRouteEmulation(tab.id, w.route, 'warm', null);
     if (w.cancelled) return;
     await chrome.tabs.update(tab.id, { url: IMPERVA_URL });
@@ -1473,8 +1436,6 @@ if (PER_TAB_PROXY) {
 }
 const proxyUsers = new Map(); // proxy address -> the route key that this page used last for it
 const proxyAuthAnswered = new Set(); // request IDs of this login that got the proxy's password
-const proxyAuthUrls = proxies.loginHostPatterns()
-  .concat(proxies.GEO_LOOKUP_HOSTS.map((host) => `https://${host}/*`));
 if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
   // The browser asks for the proxy's password here. Chrome's PAC script cannot carry it,
   // and Firefox does not send proxyAuthorizationHeader to an http:// proxy.
@@ -1491,7 +1452,7 @@ if (chrome.webRequest && chrome.webRequest.onAuthRequired) {
       } else {
         callback({});
       }
-    }, { urls: proxyAuthUrls }, ['asyncBlocking']);
+    }, { urls: proxies.loginHostPatterns() }, ['asyncBlocking']);
   } catch (err) {
     // Firefox before 126 refuses this listener; an exception here would stop the whole page.
     log(`proxies with a password do not work in this browser version: ${err && err.message ? err.message : err}`);
@@ -1802,7 +1763,7 @@ async function startJob(job) {
     render();
     return;
   }
-  let route = choice.route;
+  const route = choice.route;
 
   const profilePlan = profileMode.plan({
     persistentProfile: settings.persistentProfile,
@@ -1866,37 +1827,6 @@ async function startJob(job) {
     // Never fall back to the own connection without saying so: fail the login.
     finishJob(tab.id, { status: 'ERROR', reason: `could not set the proxy: ${err && err.message ? err.message : err}` });
     return;
-  }
-
-  if (route && !PER_TAB_PROXY) {
-    if (route.rotating) {
-      log(`job ${shortId(job.id)} — rotating proxy: exit lookup skipped; WebRTC stays relay-only`);
-    } else {
-      try {
-        const profile = await resolveRouteProfile(route);
-        if (profile) {
-          const localeNote = profile.locale ? `, ${profile.locale}` : '';
-          log(`job ${shortId(job.id)} — proxy exit ${profile.ip} (${profile.timezone}${localeNote})`);
-          let changed = false;
-          if (!route.timezone) {
-            route = { ...route, timezone: profile.timezone };
-            changed = true;
-          }
-          if (!route.locale && profile.locale) {
-            route = { ...route, locale: profile.locale };
-            changed = true;
-          }
-          if (changed) {
-            const activeJob = tabJobs.get(tab.id);
-            if (activeJob) activeJob.route = route;
-          }
-        } else {
-          log(`job ${shortId(job.id)} — proxy exit lookup failed${route.timezone ? `; using timezone ${route.timezone}` : ''}`);
-        }
-      } catch (err) {
-        log(`job ${shortId(job.id)} — proxy exit lookup failed: ${err && err.message ? err.message : err}`);
-      }
-    }
   }
 
   if (route) await enableWebRtcGuard();
@@ -2333,7 +2263,8 @@ if (chrome.webRequest && chrome.webRequest.onBeforeRequest) {
 // server timeout.
 if (chrome.webRequest && chrome.webRequest.onCompleted) {
   chrome.webRequest.onCompleted.addListener((details) => {
-    if (details.frameId !== 0 || !tabJobs.has(details.tabId)) return;
+    // Not frameId 0: that is also every request that the page's own scripts make.
+    if (details.type !== 'main_frame' || !tabJobs.has(details.tabId)) return;
     if (details.statusCode === 403 || details.statusCode === 429 || details.statusCode === 503) {
       const blockedTab = details.tabId;
       const code = details.statusCode;
@@ -2590,6 +2521,18 @@ function reconnectNow() {
   connect();
 }
 
+// The logins and the proxy list belong to the old helper: a new one must not get them.
+function leaveHelper() {
+  const ids = [...[...waitingJobs, ...tabJobs.values()].map((job) => job.id), ...startingJobs];
+  log(`the Helper URL changed: ${ids.length} login(s) of the old helper stopped`);
+  for (const id of ids) cancelJob(id, 'CANCELLED');
+  proxyListText = null;
+  proxyList = null;
+  proxyIndex = 0;
+  if (warmPlanner) warmPlanner.clear();
+  cancelWarming('the Helper URL changed');
+}
+
 function applySettings(stored) {
   settings.helperUrl = typeof stored.helperUrl === 'string' ? stored.helperUrl : '';
   settings.workerToken = typeof stored.workerToken === 'string' ? stored.workerToken : '';
@@ -2645,6 +2588,7 @@ helperFormEl.addEventListener('submit', async (ev) => {
     log(`could not save helper settings: ${err && err.message ? err.message : err}`);
     return;
   }
+  if (normalized.wsUrl !== helper.wsUrl) leaveHelper();
   applySettings({
     ...next,
     trustedInput: settings.trustedInput,

@@ -314,42 +314,6 @@ class DiagnosticsActivity : AppCompatActivity() {
             kotlin.math.abs(fp.optDouble("screenY", 0.0)) > 0.5) {
             warnings.add("window.screenY is not 0")
         }
-        val worker = fp.optJSONObject("worker")
-        if (worker != null) {
-            val pageUa = fp.optString("ua", "")
-            val pagePlatform = fp.optString("navigatorPlatform", "")
-            val pageTimezone = fp.optString("timezone", "")
-            val pageLocale = fp.optString("locale", "")
-            val workerUa = worker.optString("ua", "")
-            if (workerUa.isNotEmpty() && workerUa != pageUa) warnings.add("Web Worker userAgent differs from the page")
-            val workerPlatform = worker.optString("platform", "")
-            if (workerPlatform.isNotEmpty() && pagePlatform.isNotEmpty() && workerPlatform != pagePlatform) {
-                warnings.add("Web Worker platform differs from the page")
-            }
-            if (worker.has("hardwareConcurrency") &&
-                worker.optInt("hardwareConcurrency", 0) != fp.optInt("hardwareConcurrency", 0)) {
-                warnings.add("Web Worker hardwareConcurrency differs from the page")
-            }
-            val workerLanguage = worker.optString("language", "")
-            val pageLanguage = fp.optString("language", "")
-            if (workerLanguage.isNotEmpty() && pageLanguage.isNotEmpty() &&
-                !workerLanguage.equals(pageLanguage, ignoreCase = true)) {
-                warnings.add("Web Worker language differs from the page")
-            }
-            val workerLanguages = worker.optJSONArray("languages")
-                ?.let { arr -> (0 until arr.length()).map { arr.optString(it) } } ?: emptyList()
-            if (workerLanguages.isNotEmpty() && workerLanguages != languages) {
-                warnings.add("Web Worker languages differ from the page")
-            }
-            val workerTimezone = worker.optString("timezone", "")
-            if (workerTimezone.isNotEmpty() && pageTimezone.isNotEmpty() && workerTimezone != pageTimezone) {
-                warnings.add("Web Worker timezone differs from the page")
-            }
-            val workerLocale = worker.optString("locale", "")
-            if (workerLocale.isNotEmpty() && pageLocale.isNotEmpty() && workerLocale != pageLocale) {
-                warnings.add("Web Worker Intl locale differs from the page")
-            }
-        }
         val visibility = fp.optString("visibility", "")
         if (visibility.isNotEmpty() && visibility != "visible") warnings.add("page visibility is $visibility")
         if (fp.has("focused") && !fp.optBoolean("focused", true)) warnings.add("document.hasFocus=false")

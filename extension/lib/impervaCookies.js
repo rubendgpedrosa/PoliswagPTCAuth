@@ -21,13 +21,6 @@
     return PREFIXES.some((prefix) => name === prefix || name.startsWith(prefix));
   }
 
-  function pickFromHeader(header) {
-    if (typeof header !== 'string' || header.length === 0) return [];
-    return header.split(';').map((part) => part.trim())
-      .filter((pair) => pair.includes('='))
-      .filter((pair) => isImperva(pair.slice(0, pair.indexOf('='))));
-  }
-
   function pickCookies(cookies) {
     if (!Array.isArray(cookies)) return [];
     return cookies
@@ -124,7 +117,7 @@
 
   const api = {
     PREFIXES, STORAGE_KEYS, MAX_USES, MAX_AGE_MS, isImperva,
-    pickFromHeader, pickCookies, pickStorage, createJar,
+    pickCookies, pickStorage, createJar,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.impervaCookies = api;
